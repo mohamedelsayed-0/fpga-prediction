@@ -22,6 +22,14 @@ class GraphSample:
     timing_met: Tensor
 
 
+@dataclass(frozen=True)
+class TrainingStats:
+    global_mean: Tensor
+    global_std: Tensor
+    wns_mean: Tensor
+    wns_std: Tensor
+
+
 class GraphTimingNet(nn.Module):
     def __init__(
         self,
@@ -112,6 +120,7 @@ def train_and_evaluate_gnn(
     }
     if not split_samples["train"]:
         raise ValueError("Need at least one training sample.")
+    stats = _fit_training_stats(split_samples["train"])
 
     model = GraphTimingNet(
         node_feature_count=samples[0].node_features.shape[1],
@@ -128,12 +137,13 @@ def train_and_evaluate_gnn(
             wns_pred, timing_logit = model(
                 sample.node_features,
                 sample.edge_index,
-                sample.global_features,
+                _normalize_global_features(sample.global_features, stats),
             )
-            loss = F.mse_loss(wns_pred, sample.wns_ns) + F.binary_cross_entropy_with_logits(
-                timing_logit,
-                sample.timing_met,
-            )
+            normalized_wns = _normalize_wns(sample.wns_ns, stats)
+            loss = F.mse_loss(
+                wns_pred,
+                normalized_wns,
+            ) + F.binary_cross_entropy_with_logits(timing_logit, sample.timing_met)
             loss.backward()
             optimizer.step()
 
@@ -144,7 +154,8 @@ def train_and_evaluate_gnn(
         "hidden_dim": hidden_dim,
         "message_passing_steps": message_passing_steps,
         "splits": {
-            split: _evaluate_split(model, rows) for split, rows in split_samples.items()
+            split: _evaluate_split(model, rows, stats=stats)
+            for split, rows in split_samples.items()
         },
     }
 
@@ -162,7 +173,12 @@ def _mean_neighbor_features(hidden: Tensor, edge_index: Tensor) -> Tensor:
     return aggregate / degree.clamp_min(1).unsqueeze(-1)
 
 
-def _evaluate_split(model: GraphTimingNet, samples: list[GraphSample]) -> dict[str, Any]:
+def _evaluate_split(
+    model: GraphTimingNet,
+    samples: list[GraphSample],
+    *,
+    stats: TrainingStats,
+) -> dict[str, Any]:
     if not samples:
         return {"rows": 0, "mae": None, "accuracy": None}
 
@@ -174,9 +190,11 @@ def _evaluate_split(model: GraphTimingNet, samples: list[GraphSample]) -> dict[s
             wns_pred, timing_logit = model(
                 sample.node_features,
                 sample.edge_index,
-                sample.global_features,
+                _normalize_global_features(sample.global_features, stats),
             )
-            absolute_errors.append(float(torch.abs(wns_pred - sample.wns_ns)))
+            absolute_errors.append(
+                float(torch.abs(_denormalize_wns(wns_pred, stats) - sample.wns_ns))
+            )
             timing_pred = float(torch.sigmoid(timing_logit) >= 0.5)
             correct.append(timing_pred == float(sample.timing_met))
 
@@ -200,3 +218,28 @@ def _global_features(row: dict[str, Any]) -> list[float]:
 
 def _as_float(value: Any) -> float:
     return 0.0 if value is None else float(value)
+
+
+def _fit_training_stats(samples: list[GraphSample]) -> TrainingStats:
+    global_features = torch.stack([sample.global_features for sample in samples])
+    wns_values = torch.stack([sample.wns_ns for sample in samples])
+    global_std = global_features.std(dim=0, unbiased=False).clamp_min(1e-6)
+    wns_std = wns_values.std(unbiased=False).clamp_min(1e-6)
+    return TrainingStats(
+        global_mean=global_features.mean(dim=0),
+        global_std=global_std,
+        wns_mean=wns_values.mean(),
+        wns_std=wns_std,
+    )
+
+
+def _normalize_global_features(features: Tensor, stats: TrainingStats) -> Tensor:
+    return (features - stats.global_mean) / stats.global_std
+
+
+def _normalize_wns(wns_ns: Tensor, stats: TrainingStats) -> Tensor:
+    return (wns_ns - stats.wns_mean) / stats.wns_std
+
+
+def _denormalize_wns(wns_ns: Tensor, stats: TrainingStats) -> Tensor:
+    return (wns_ns * stats.wns_std) + stats.wns_mean

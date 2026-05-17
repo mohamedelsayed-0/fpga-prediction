@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fpga_prediction.gnn import (
     GraphTimingNet,
+    _fit_training_stats,
     load_graph_samples,
     train_and_evaluate_gnn,
 )
@@ -74,6 +75,35 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
         self.assertEqual(metrics["splits"]["test"]["rows"], 1)
+
+    def test_training_stats_handle_constant_features(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            (graph_dir / "a.json").write_text(
+                json.dumps(
+                    {
+                        "design_id": "a",
+                        "node_features": [[1, 0]],
+                        "edge_index": [[], []],
+                        "edge_features": [],
+                        "node_ids": ["n0"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                json.dumps(_sample_row("a", "train", 100.0, 1.0)) + "\n",
+                encoding="utf-8",
+            )
+            samples = load_graph_samples(manifest_path)
+
+        stats = _fit_training_stats(samples)
+
+        self.assertTrue((stats.global_std > 0).all())
+        self.assertGreater(float(stats.wns_std), 0.0)
 
 
 def _sample_row(design_id: str, split: str, target_clock_mhz: float, wns_ns: float) -> dict:
