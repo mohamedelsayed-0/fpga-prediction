@@ -51,6 +51,18 @@ class IngestTests(unittest.TestCase):
         self.assertEqual(record.utilization.ff_count, 1)
         self.assertEqual(record.metadata["design"]["family"], "pipeline_chain")
 
+    def test_build_nextpnr_run_record_preserves_route_seed(self) -> None:
+        record = build_nextpnr_run_record(
+            design_id="demo",
+            device="ice40-hx8k-ct256",
+            target_clock_mhz=100.0,
+            nextpnr_report='{"fmax":{},"utilization":{}}',
+            yosys_netlist='{"modules":{"demo":{"cells":{}}}}',
+            route_seed=3,
+        )
+
+        self.assertEqual(record.metadata["route_seed"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

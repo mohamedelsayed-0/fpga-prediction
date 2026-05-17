@@ -81,6 +81,11 @@ class FlowTests(unittest.TestCase):
             ],
         )
 
+    def test_nextpnr_ice40_command_accepts_seed(self) -> None:
+        command = nextpnr_ice40_command(target_clock_mhz=200.0, seed=7)
+
+        self.assertEqual(command[-2:], ["--seed", "7"])
+
 
 if __name__ == "__main__":
     unittest.main()

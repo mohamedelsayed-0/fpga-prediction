@@ -13,7 +13,12 @@ def audit_dataset(
 ) -> dict[str, Any]:
     rows = _read_jsonl(dataset_path)
     duplicate_counter = Counter(
-        (row["design_id"], row["target_clock_mhz"]) for row in rows
+        (
+            row["design_id"],
+            row["target_clock_mhz"],
+            _route_seed(row),
+        )
+        for row in rows
     )
     duplicate_samples = sum(count - 1 for count in duplicate_counter.values() if count > 1)
     missing_timing_rows = sum(
@@ -24,6 +29,7 @@ def audit_dataset(
         "design" not in row.get("metadata", {}) for row in rows
     )
     label_balance = Counter(str(row["timing"]["timing_met"]) for row in rows)
+    route_seed_rows = Counter(str(_route_seed(row)) for row in rows)
 
     frequency_rows: dict[float, dict[str, int]] = defaultdict(
         lambda: {"rows": 0, "pass": 0, "fail": 0}
@@ -75,6 +81,7 @@ def audit_dataset(
         "missing_timing_rows": missing_timing_rows,
         "missing_design_metadata_rows": missing_design_metadata,
         "label_balance": dict(sorted(label_balance.items())),
+        "route_seed_rows": dict(sorted(route_seed_rows.items())),
         "frequency_rows": {
             str(freq): counts for freq, counts in sorted(frequency_rows.items())
         },
@@ -132,3 +139,7 @@ def _read_jsonl(path: str | Path) -> list[dict[str, Any]]:
         for line in Path(path).read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+
+
+def _route_seed(row: dict[str, Any]) -> int | None:
+    return row.get("metadata", {}).get("route_seed")

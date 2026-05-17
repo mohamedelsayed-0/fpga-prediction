@@ -6,14 +6,23 @@ from pathlib import Path
 from fpga_prediction.samples import write_graph_sample_manifest
 
 
-def make_run(design_id: str, family: str, frequency: float) -> dict:
+def make_run(
+    design_id: str,
+    family: str,
+    frequency: float,
+    *,
+    route_seed: int | None = None,
+) -> dict:
+    metadata = {
+        "design": {"family": family},
+        "critical_path": {"cells": ["a", "b"]},
+    }
+    if route_seed is not None:
+        metadata["route_seed"] = route_seed
     return {
         "design_id": design_id,
         "target_clock_mhz": frequency,
-        "metadata": {
-            "design": {"family": family},
-            "critical_path": {"cells": ["a", "b"]},
-        },
+        "metadata": metadata,
         "timing": {"wns_ns": 1.0, "timing_met": True},
         "utilization": {
             "lut_count": 1,
@@ -66,3 +75,39 @@ class SampleManifestTests(unittest.TestCase):
         self.assertEqual({sample["split"] for sample in samples}, {"train", "val", "test"})
         self.assertEqual(samples[0]["labels"]["critical_path_cells"], ["a", "b"])
         self.assertEqual(samples[0]["labels"]["critical_path_unmapped_cells"], [])
+
+    def test_write_graph_sample_manifest_keeps_route_seed_in_sample_id(self) -> None:
+        rows = [
+            make_run("pipe_w8_s4", "pipeline_chain", 100.0, route_seed=1),
+            make_run("pipe_w8_s4", "pipeline_chain", 100.0, route_seed=2),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dataset_path = root / "runs.jsonl"
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            dataset_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            (graph_dir / "pipe_w8_s4.json").write_text(
+                '{"design_id":"demo","node_ids":["a","b"],"node_features":[],"edge_index":[[],[]],"edge_features":[]}',
+                encoding="utf-8",
+            )
+
+            output = write_graph_sample_manifest(
+                dataset_path,
+                graph_dir,
+                root / "samples.jsonl",
+            )
+            samples = [
+                json.loads(line)
+                for line in output.read_text(encoding="utf-8").splitlines()
+            ]
+
+        self.assertEqual(
+            [sample["sample_id"] for sample in samples],
+            ["pipe_w8_s4@100p0mhz@seed1", "pipe_w8_s4@100p0mhz@seed2"],
+        )
+        self.assertEqual([sample["route_seed"] for sample in samples], [1, 2])

@@ -61,3 +61,28 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(audit["ready_for_training"])
         self.assertEqual(audit["critical_path_cells"]["mapped"], 2)
         self.assertEqual(audit["critical_path_cells"]["mapping_ratio"], 2 / 3)
+
+    def test_audit_dataset_treats_route_seeds_as_distinct_samples(self) -> None:
+        rows = [
+            {
+                "design_id": "pipe_w8_s4",
+                "target_clock_mhz": 200.0,
+                "metadata": {
+                    "design": {"family": "pipeline_chain"},
+                    "route_seed": seed,
+                },
+                "timing": {"wns_ns": 1.0, "timing_met": True},
+            }
+            for seed in [1, 2]
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "runs.jsonl"
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            audit = audit_dataset(path)
+
+        self.assertEqual(audit["duplicate_samples"], 0)
+        self.assertEqual(audit["route_seed_rows"], {"1": 1, "2": 1})

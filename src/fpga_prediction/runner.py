@@ -63,6 +63,7 @@ def run_openflow_corpus(
     output_path: str | Path,
     device: str = "hx8k",
     package: str = "ct256",
+    route_seed: int | None = None,
     continue_on_error: bool = False,
     failure_output_path: str | Path | None = None,
     runner: RunCommand = subprocess.run,
@@ -73,8 +74,9 @@ def run_openflow_corpus(
     for line in (root / "manifest.jsonl").read_text(encoding="utf-8").splitlines():
         entry = json.loads(line)
         design_dir = root / Path(entry["rtl_path"]).parent
+        seed_suffix = f", seed {route_seed}" if route_seed is not None else ""
         print(
-            f"[openflow] {entry['design_id']} @ {entry['target_clock_mhz']:.3f} MHz",
+            f"[openflow] {entry['design_id']} @ {entry['target_clock_mhz']:.3f} MHz{seed_suffix}",
             flush=True,
         )
 
@@ -89,7 +91,7 @@ def run_openflow_corpus(
         except subprocess.CalledProcessError as exc:
             _handle_openflow_failure(
                 exc,
-                entry=entry,
+                entry=entry | {"route_seed": route_seed},
                 stage="yosys",
                 failure_output_path=failure_output_path,
                 continue_on_error=continue_on_error,
@@ -102,6 +104,7 @@ def run_openflow_corpus(
                     target_clock_mhz=entry["target_clock_mhz"],
                     device=device,
                     package=package,
+                    seed=route_seed,
                 ),
                 cwd=design_dir,
                 check=True,
@@ -109,7 +112,7 @@ def run_openflow_corpus(
         except subprocess.CalledProcessError as exc:
             _handle_openflow_failure(
                 exc,
-                entry=entry,
+                entry=entry | {"route_seed": route_seed},
                 stage="nextpnr",
                 failure_output_path=failure_output_path,
                 continue_on_error=continue_on_error,
@@ -125,6 +128,7 @@ def run_openflow_corpus(
             ),
             yosys_netlist=(design_dir / "design.json").read_text(encoding="utf-8"),
             design_metadata=_design_metadata_from_entry(entry),
+            route_seed=route_seed,
         )
         append_jsonl(output_path, record)
         records.append(record)
@@ -140,6 +144,7 @@ def run_openflow_sweep(
     failure_output_path: str | Path | None = None,
     device: str = "hx8k",
     package: str = "ct256",
+    route_seeds: list[int] | None = None,
     continue_on_error: bool = True,
     specs: list[Any] | None = None,
     runner: RunCommand = subprocess.run,
@@ -148,25 +153,28 @@ def run_openflow_sweep(
     records: list[FpgaRunRecord] = []
     selected_specs = specs or default_design_specs()
 
-    for frequency in frequencies_mhz:
-        corpus_dir = root / _frequency_dir_name(frequency)
-        print(f"[sweep] preparing {frequency:.3f} MHz in {corpus_dir}", flush=True)
-        write_corpus(
-            corpus_dir,
-            selected_specs,
-            target_clock_mhz=frequency,
-        )
-        records.extend(
-            run_openflow_corpus(
+    seeds = route_seeds or [None]
+    for route_seed in seeds:
+        for frequency in frequencies_mhz:
+            corpus_dir = _sweep_corpus_dir(root, frequency, route_seed=route_seed)
+            print(f"[sweep] preparing {frequency:.3f} MHz in {corpus_dir}", flush=True)
+            write_corpus(
                 corpus_dir,
-                output_path=dataset_path,
-                device=device,
-                package=package,
-                continue_on_error=continue_on_error,
-                failure_output_path=failure_output_path,
-                runner=runner,
+                selected_specs,
+                target_clock_mhz=frequency,
             )
-        )
+            records.extend(
+                run_openflow_corpus(
+                    corpus_dir,
+                    output_path=dataset_path,
+                    device=device,
+                    package=package,
+                    route_seed=route_seed,
+                    continue_on_error=continue_on_error,
+                    failure_output_path=failure_output_path,
+                    runner=runner,
+                )
+            )
 
     return records
 
@@ -185,6 +193,7 @@ def _handle_openflow_failure(
             {
                 "design_id": entry["design_id"],
                 "target_clock_mhz": entry.get("target_clock_mhz"),
+                "route_seed": entry.get("route_seed"),
                 "stage": stage,
                 "returncode": exc.returncode,
                 "command": list(exc.cmd) if isinstance(exc.cmd, (list, tuple)) else exc.cmd,
@@ -212,3 +221,9 @@ def _frequency_dir_name(frequency_mhz: float) -> str:
     if frequency.is_integer():
         return f"{int(frequency)}mhz"
     return f"{str(frequency).replace('.', 'p')}mhz"
+
+
+def _sweep_corpus_dir(root: Path, frequency_mhz: float, *, route_seed: int | None) -> Path:
+    if route_seed is None:
+        return root / _frequency_dir_name(frequency_mhz)
+    return root / f"seed_{route_seed}" / _frequency_dir_name(frequency_mhz)

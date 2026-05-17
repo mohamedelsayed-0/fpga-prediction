@@ -72,6 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_openflow_parser.add_argument("--output", required=True, type=Path)
     run_openflow_parser.add_argument("--device", default="hx8k")
     run_openflow_parser.add_argument("--package", default="ct256")
+    run_openflow_parser.add_argument("--route-seed", type=int)
     run_openflow_parser.add_argument("--continue-on-error", action="store_true")
     run_openflow_parser.add_argument("--failures", type=Path)
 
@@ -90,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     sweep_parser.add_argument("--failures", type=Path)
     sweep_parser.add_argument("--device", default="hx8k")
     sweep_parser.add_argument("--package", default="ct256")
+    sweep_parser.add_argument("--route-seeds", nargs="+", type=int)
 
     baseline_parser = subparsers.add_parser(
         "train-baseline",
@@ -189,6 +191,7 @@ def main() -> None:
             output_path=args.output,
             device=args.device,
             package=args.package,
+            route_seed=args.route_seed,
             continue_on_error=args.continue_on_error,
             failure_output_path=args.failures,
         )
@@ -200,6 +203,7 @@ def main() -> None:
             failure_output_path=args.failures,
             device=args.device,
             package=args.package,
+            route_seeds=args.route_seeds,
         )
     elif args.command == "train-baseline":
         print(

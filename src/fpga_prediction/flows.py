@@ -60,8 +60,9 @@ def nextpnr_ice40_command(
     target_clock_mhz: float,
     device: str = "hx8k",
     package: str = "ct256",
+    seed: int | None = None,
 ) -> list[str]:
-    return [
+    command = [
         "nextpnr-ice40",
         f"--{device}",
         "--package",
@@ -81,3 +82,6 @@ def nextpnr_ice40_command(
         "--log",
         "nextpnr.log",
     ]
+    if seed is not None:
+        command.extend(["--seed", str(seed)])
+    return command

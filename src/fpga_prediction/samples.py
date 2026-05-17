@@ -25,14 +25,17 @@ def write_graph_sample_manifest(
     with output.open("w", encoding="utf-8") as handle:
         for row in rows:
             design_id = row["design_id"]
-            if design_id not in graphs:
-                raise ValueError(f"Missing graph for design '{design_id}'.")
+            route_seed = _route_seed(row)
+            sample_id = _sample_id(design_id, row["target_clock_mhz"], route_seed)
+            graph_path = _graph_path_for_row(graphs, design_id, sample_id)
+            if graph_path is None:
+                raise ValueError(f"Missing graph for sample '{sample_id}'.")
             timing = row["timing"]
             if timing["wns_ns"] is None or timing["timing_met"] is None:
                 raise ValueError(f"Missing timing labels for design '{design_id}'.")
 
-            graph_path = os.path.relpath(graphs[design_id], output.parent)
-            graph_node_ids = _graph_node_ids(graphs[design_id])
+            relative_graph_path = os.path.relpath(graph_path, output.parent)
+            graph_node_ids = _graph_node_ids(graph_path)
             critical_path_cells = row.get("metadata", {}).get("critical_path", {}).get(
                 "cells", []
             )
@@ -43,11 +46,12 @@ def write_graph_sample_manifest(
                 cell for cell in critical_path_cells if cell not in graph_node_ids
             ]
             sample = {
-                "sample_id": _sample_id(design_id, row["target_clock_mhz"]),
+                "sample_id": sample_id,
                 "design_id": design_id,
                 "family": design_metadata[design_id]["family"],
                 "split": splits[design_id],
-                "graph_path": graph_path,
+                "graph_path": relative_graph_path,
+                "route_seed": route_seed,
                 "target_clock_mhz": row["target_clock_mhz"],
                 "labels": {
                     "wns_ns": timing["wns_ns"],
@@ -122,9 +126,16 @@ def _stable_rank(seed: int, family: str, design_id: str) -> str:
     return hashlib.sha256(f"{seed}:{family}:{design_id}".encode()).hexdigest()
 
 
-def _sample_id(design_id: str, target_clock_mhz: float) -> str:
+def _sample_id(
+    design_id: str,
+    target_clock_mhz: float,
+    route_seed: int | None = None,
+) -> str:
     suffix = str(target_clock_mhz).replace(".", "p")
-    return f"{design_id}@{suffix}mhz"
+    sample_id = f"{design_id}@{suffix}mhz"
+    if route_seed is not None:
+        sample_id += f"@seed{route_seed}"
+    return sample_id
 
 
 def _graph_node_ids(path: Path) -> set[str]:
@@ -132,3 +143,15 @@ def _graph_node_ids(path: Path) -> set[str]:
     if "node_ids" in graph:
         return set(graph["node_ids"])
     return {node["id"] for node in graph.get("nodes", [])}
+
+
+def _graph_path_for_row(
+    graphs: dict[str, Path],
+    design_id: str,
+    sample_id: str,
+) -> Path | None:
+    return graphs.get(sample_id) or graphs.get(design_id)
+
+
+def _route_seed(row: dict[str, Any]) -> int | None:
+    return row.get("metadata", {}).get("route_seed")

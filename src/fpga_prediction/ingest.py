@@ -60,6 +60,7 @@ def build_nextpnr_run_record(
     device: str,
     target_clock_mhz: float,
     design_metadata: dict[str, object] | None = None,
+    route_seed: int | None = None,
 ) -> FpgaRunRecord:
     timing, utilization, metadata = parse_nextpnr_report(nextpnr_report)
     synthesized_counts = parse_yosys_netlist(yosys_netlist, top_module=design_id)
@@ -73,6 +74,8 @@ def build_nextpnr_run_record(
     metadata["yosys_counts"] = synthesized_counts
     if design_metadata:
         metadata["design"] = design_metadata
+    if route_seed is not None:
+        metadata["route_seed"] = route_seed
 
     return FpgaRunRecord(
         design_id=design_id,
