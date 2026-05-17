@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
+from statistics import mean
 from typing import Any
 
 
@@ -30,6 +31,7 @@ def audit_dataset(
     )
     label_balance = Counter(str(row["timing"]["timing_met"]) for row in rows)
     route_seed_rows = Counter(str(_route_seed(row)) for row in rows)
+    seed_variation = _seed_variation(rows)
 
     frequency_rows: dict[float, dict[str, int]] = defaultdict(
         lambda: {"rows": 0, "pass": 0, "fail": 0}
@@ -82,6 +84,7 @@ def audit_dataset(
         "missing_design_metadata_rows": missing_design_metadata,
         "label_balance": dict(sorted(label_balance.items())),
         "route_seed_rows": dict(sorted(route_seed_rows.items())),
+        "seed_variation": seed_variation,
         "frequency_rows": {
             str(freq): counts for freq, counts in sorted(frequency_rows.items())
         },
@@ -143,3 +146,25 @@ def _read_jsonl(path: str | Path) -> list[dict[str, Any]]:
 
 def _route_seed(row: dict[str, Any]) -> int | None:
     return row.get("metadata", {}).get("route_seed")
+
+
+def _seed_variation(rows: list[dict[str, Any]]) -> dict[str, float | int | None]:
+    wns_by_design_and_clock: dict[tuple[str, float], list[float]] = defaultdict(list)
+    seeds_by_design_and_clock: dict[tuple[str, float], set[int | None]] = defaultdict(set)
+    for row in rows:
+        key = row["design_id"], row["target_clock_mhz"]
+        wns = row["timing"]["wns_ns"]
+        if wns is not None:
+            wns_by_design_and_clock[key].append(float(wns))
+        seeds_by_design_and_clock[key].add(_route_seed(row))
+
+    ranges = [
+        max(wns_values) - min(wns_values)
+        for key, wns_values in wns_by_design_and_clock.items()
+        if len(seeds_by_design_and_clock[key]) > 1 and len(wns_values) > 1
+    ]
+    return {
+        "groups_with_multiple_seeds": len(ranges),
+        "mean_wns_range_ns": mean(ranges) if ranges else None,
+        "max_wns_range_ns": max(ranges) if ranges else None,
+    }

@@ -86,3 +86,5 @@ class AuditTests(unittest.TestCase):
 
         self.assertEqual(audit["duplicate_samples"], 0)
         self.assertEqual(audit["route_seed_rows"], {"1": 1, "2": 1})
+        self.assertEqual(audit["seed_variation"]["groups_with_multiple_seeds"], 1)
+        self.assertEqual(audit["seed_variation"]["max_wns_range_ns"], 0.0)
