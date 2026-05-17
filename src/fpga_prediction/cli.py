@@ -8,6 +8,7 @@ from fpga_prediction.audit import audit_dataset, audit_graph_samples
 from fpga_prediction.baseline import (
     train_and_evaluate,
     train_and_evaluate_cross_family,
+    train_and_evaluate_cross_family_matrix,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -109,6 +110,13 @@ def build_parser() -> argparse.ArgumentParser:
     cross_family_parser.add_argument("--train-family", required=True)
     cross_family_parser.add_argument("--test-family", required=True)
     cross_family_parser.add_argument("--graphs-dir", type=Path)
+
+    cross_family_matrix_parser = subparsers.add_parser(
+        "evaluate-cross-family-matrix",
+        help="Evaluate every train-family to test-family transfer pair.",
+    )
+    cross_family_matrix_parser.add_argument("--dataset", required=True, type=Path)
+    cross_family_matrix_parser.add_argument("--graphs-dir", type=Path)
 
     graph_parser = subparsers.add_parser(
         "extract-graphs",
@@ -222,6 +230,17 @@ def main() -> None:
                     args.dataset,
                     train_family=args.train_family,
                     test_family=args.test_family,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-cross-family-matrix":
+        print(
+            json.dumps(
+                train_and_evaluate_cross_family_matrix(
+                    args.dataset,
                     graph_dir=args.graphs_dir,
                 ),
                 indent=2,

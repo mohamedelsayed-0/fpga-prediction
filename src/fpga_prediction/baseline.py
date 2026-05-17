@@ -250,6 +250,47 @@ def train_and_evaluate_cross_family(
     )
 
 
+def evaluate_cross_family_matrix(
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    if "family" not in frame.columns:
+        raise ValueError("Cross-family evaluation requires a family column.")
+
+    families = sorted(family for family in frame["family"].dropna().unique())
+    pairs = [
+        evaluate_cross_family(
+            frame,
+            train_family=train_family,
+            test_family=test_family,
+            feature_columns=feature_columns,
+        )
+        for train_family in families
+        for test_family in families
+        if train_family != test_family
+    ]
+    return {
+        "families": families,
+        "pairs": pairs,
+    }
+
+
+def train_and_evaluate_cross_family_matrix(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if graph_dir is None:
+        return evaluate_cross_family_matrix(frame)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_cross_family_matrix(
+        frame,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
 def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:
     return {name: (mean(values) if values else None) for name, values in scores.items()}
 

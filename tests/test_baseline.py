@@ -10,6 +10,7 @@ from fpga_prediction.baseline import (
     attach_graph_features,
     evaluate_baseline,
     evaluate_cross_family,
+    evaluate_cross_family_matrix,
     load_feature_frame,
 )
 
@@ -141,6 +142,36 @@ class BaselineTests(unittest.TestCase):
         )
 
         self.assertEqual(metrics["classification"]["roc_auc"], 0.5)
+
+    def test_evaluate_cross_family_matrix_runs_every_direction(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "family": family,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "timing_met": wns >= 0,
+                }
+                for family, design_id, lut, ff in [
+                    ("adder_tree", "a1", 10, 20),
+                    ("fir_filter", "f1", 30, 40),
+                    ("pipeline_chain", "p1", 50, 60),
+                ]
+                for freq, wns in [(100.0, 1.0), (200.0, -1.0)]
+            ]
+        )
+
+        metrics = evaluate_cross_family_matrix(frame)
+
+        self.assertEqual(
+            metrics["families"],
+            ["adder_tree", "fir_filter", "pipeline_chain"],
+        )
+        self.assertEqual(len(metrics["pairs"]), 6)
 
     def test_attach_graph_features_merges_graph_summaries(self) -> None:
         frame = pd.DataFrame(
