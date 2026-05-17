@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fpga_prediction.audit import audit_dataset
+from fpga_prediction.audit import audit_dataset, audit_graph_samples
 
 
 class AuditTests(unittest.TestCase):
@@ -28,3 +28,36 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(audit["ready_for_graph_training"])
         self.assertEqual(audit["family_rows"]["pipeline_chain"]["designs"], 1)
         self.assertEqual(audit["graph_coverage"]["available"], 1)
+
+    def test_audit_graph_samples_reports_mapping_and_split_safety(self) -> None:
+        rows = [
+            {
+                "design_id": "a",
+                "split": "train",
+                "labels": {
+                    "critical_path_cells": ["n1"],
+                    "critical_path_unmapped_cells": ["n2"],
+                },
+            },
+            {
+                "design_id": "b",
+                "split": "test",
+                "labels": {
+                    "critical_path_cells": ["n3"],
+                    "critical_path_unmapped_cells": [],
+                },
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "samples.jsonl"
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            audit = audit_graph_samples(path)
+
+        self.assertTrue(audit["ready_for_training"])
+        self.assertEqual(audit["critical_path_cells"]["mapped"], 2)
+        self.assertEqual(audit["critical_path_cells"]["mapping_ratio"], 2 / 3)

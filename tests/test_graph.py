@@ -3,7 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fpga_prediction.graph import build_cell_graph, write_graphs_from_corpus
+from fpga_prediction.graph import (
+    build_cell_graph,
+    vectorize_graph,
+    write_graphs_from_corpus,
+    write_vectorized_graphs,
+)
 
 
 class GraphTests(unittest.TestCase):
@@ -65,6 +70,100 @@ class GraphTests(unittest.TestCase):
 
         self.assertEqual(len(written), 1)
         self.assertEqual(written[0].name, "demo.json")
+
+    def test_write_graphs_from_corpus_can_read_routed_netlists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            design_dir = root / "corpus" / "demo"
+            design_dir.mkdir(parents=True)
+            (root / "corpus" / "manifest.jsonl").write_text(
+                json.dumps({"design_id": "demo", "rtl_path": "demo/design.v"}) + "\n",
+                encoding="utf-8",
+            )
+            (design_dir / "routed.json").write_text(
+                '{"modules":{"top":{"cells":{}}}}',
+                encoding="utf-8",
+            )
+
+            written = write_graphs_from_corpus(
+                root / "corpus",
+                root / "routed_graphs",
+                netlist_name="routed.json",
+                top_module="top",
+            )
+            graph = json.loads(written[0].read_text(encoding="utf-8"))
+
+        self.assertEqual(graph["design_id"], "demo")
+
+    def test_vectorize_graph_uses_frozen_schema(self) -> None:
+        graph = {
+            "design_id": "demo",
+            "nodes": [
+                {
+                    "id": "a",
+                    "cell_type": "SB_DFF",
+                    "fanin": 0,
+                    "fanout": 1,
+                    "input_ports": 1,
+                    "output_ports": 1,
+                },
+                {
+                    "id": "b",
+                    "cell_type": "SB_LUT4",
+                    "fanin": 1,
+                    "fanout": 0,
+                    "input_ports": 1,
+                    "output_ports": 1,
+                },
+            ],
+            "edges": [{"source": "a", "target": "b", "width": 2}],
+        }
+        schema = {
+            "cell_types": ["SB_DFF", "SB_LUT4"],
+            "node_feature_names": [],
+            "edge_feature_names": [],
+        }
+
+        vectorized = vectorize_graph(graph, schema)
+
+        self.assertEqual(vectorized["node_features"], [[0, 1, 1, 1, 1, 0], [1, 0, 1, 1, 0, 1]])
+        self.assertEqual(vectorized["edge_index"], [[0], [1]])
+        self.assertEqual(vectorized["edge_features"], [[2]])
+
+    def test_write_vectorized_graphs_writes_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            raw_dir = root / "raw"
+            raw_dir.mkdir()
+            (raw_dir / "demo.json").write_text(
+                json.dumps(
+                    {
+                        "design_id": "demo",
+                        "nodes": [
+                            {
+                                "id": "a",
+                                "cell_type": "SB_DFF",
+                                "fanin": 0,
+                                "fanout": 0,
+                                "input_ports": 1,
+                                "output_ports": 1,
+                            }
+                        ],
+                        "edges": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            schema, written = write_vectorized_graphs(
+                raw_dir,
+                root / "vectorized",
+                schema_path=root / "schema.json",
+            )
+
+            self.assertEqual(schema["cell_types"], ["SB_DFF"])
+            self.assertEqual(len(written), 1)
+            self.assertTrue((root / "schema.json").exists())
 
 
 if __name__ == "__main__":

@@ -10,7 +10,10 @@ def make_run(design_id: str, family: str, frequency: float) -> dict:
     return {
         "design_id": design_id,
         "target_clock_mhz": frequency,
-        "metadata": {"design": {"family": family}},
+        "metadata": {
+            "design": {"family": family},
+            "critical_path": {"cells": ["a", "b"]},
+        },
         "timing": {"wns_ns": 1.0, "timing_met": True},
         "utilization": {
             "lut_count": 1,
@@ -41,7 +44,7 @@ class SampleManifestTests(unittest.TestCase):
             )
             for row in rows[::2]:
                 Path(graph_dir, f"{row['design_id']}.json").write_text(
-                    '{"design_id":"demo","nodes":[],"edges":[]}',
+                    '{"design_id":"demo","node_ids":["a","b"],"node_features":[],"edge_index":[[],[]],"edge_features":[]}',
                     encoding="utf-8",
                 )
 
@@ -61,3 +64,5 @@ class SampleManifestTests(unittest.TestCase):
 
         self.assertTrue(all(len(splits) == 1 for splits in splits_by_design.values()))
         self.assertEqual({sample["split"] for sample in samples}, {"train", "val", "test"})
+        self.assertEqual(samples[0]["labels"]["critical_path_cells"], ["a", "b"])
+        self.assertEqual(samples[0]["labels"]["critical_path_unmapped_cells"], [])

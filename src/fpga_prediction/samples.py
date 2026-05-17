@@ -32,6 +32,16 @@ def write_graph_sample_manifest(
                 raise ValueError(f"Missing timing labels for design '{design_id}'.")
 
             graph_path = os.path.relpath(graphs[design_id], output.parent)
+            graph_node_ids = _graph_node_ids(graphs[design_id])
+            critical_path_cells = row.get("metadata", {}).get("critical_path", {}).get(
+                "cells", []
+            )
+            mapped_critical_path_cells = [
+                cell for cell in critical_path_cells if cell in graph_node_ids
+            ]
+            unmapped_critical_path_cells = [
+                cell for cell in critical_path_cells if cell not in graph_node_ids
+            ]
             sample = {
                 "sample_id": _sample_id(design_id, row["target_clock_mhz"]),
                 "design_id": design_id,
@@ -42,6 +52,8 @@ def write_graph_sample_manifest(
                 "labels": {
                     "wns_ns": timing["wns_ns"],
                     "timing_met": timing["timing_met"],
+                    "critical_path_cells": mapped_critical_path_cells,
+                    "critical_path_unmapped_cells": unmapped_critical_path_cells,
                 },
                 "global_features": {
                     "lut_count": row["utilization"]["lut_count"],
@@ -113,3 +125,10 @@ def _stable_rank(seed: int, family: str, design_id: str) -> str:
 def _sample_id(design_id: str, target_clock_mhz: float) -> str:
     suffix = str(target_clock_mhz).replace(".", "p")
     return f"{design_id}@{suffix}mhz"
+
+
+def _graph_node_ids(path: Path) -> set[str]:
+    graph = json.loads(path.read_text(encoding="utf-8"))
+    if "node_ids" in graph:
+        return set(graph["node_ids"])
+    return {node["id"] for node in graph.get("nodes", [])}

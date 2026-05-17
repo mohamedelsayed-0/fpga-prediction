@@ -85,6 +85,47 @@ def audit_dataset(
     }
 
 
+def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
+    rows = _read_jsonl(sample_manifest_path)
+    split_rows = Counter(row["split"] for row in rows)
+    splits_by_design: dict[str, set[str]] = defaultdict(set)
+    mapped_critical_path_cells = 0
+    unmapped_critical_path_cells = 0
+
+    for row in rows:
+        splits_by_design[row["design_id"]].add(row["split"])
+        labels = row["labels"]
+        mapped_critical_path_cells += len(labels.get("critical_path_cells", []))
+        unmapped_critical_path_cells += len(
+            labels.get("critical_path_unmapped_cells", [])
+        )
+
+    leaking_designs = sorted(
+        design_id for design_id, splits in splits_by_design.items() if len(splits) > 1
+    )
+    total_critical_path_cells = mapped_critical_path_cells + unmapped_critical_path_cells
+    mapping_ratio = (
+        mapped_critical_path_cells / total_critical_path_cells
+        if total_critical_path_cells
+        else None
+    )
+    issues = ["split_leakage"] if leaking_designs else []
+
+    return {
+        "rows": len(rows),
+        "designs": len(splits_by_design),
+        "split_rows": dict(sorted(split_rows.items())),
+        "leaking_designs": leaking_designs,
+        "critical_path_cells": {
+            "mapped": mapped_critical_path_cells,
+            "unmapped": unmapped_critical_path_cells,
+            "mapping_ratio": mapping_ratio,
+        },
+        "issues": issues,
+        "ready_for_training": not issues,
+    }
+
+
 def _read_jsonl(path: str | Path) -> list[dict[str, Any]]:
     return [
         json.loads(line)

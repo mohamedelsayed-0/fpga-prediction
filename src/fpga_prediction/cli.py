@@ -4,12 +4,12 @@ import argparse
 import json
 from pathlib import Path
 
-from fpga_prediction.audit import audit_dataset
+from fpga_prediction.audit import audit_dataset, audit_graph_samples
 from fpga_prediction.baseline import train_and_evaluate
 from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
-from fpga_prediction.graph import write_graphs_from_corpus
+from fpga_prediction.graph import write_graphs_from_corpus, write_vectorized_graphs
 from fpga_prediction.ingest import build_run_record
 from fpga_prediction.runner import (
     run_openflow_corpus,
@@ -91,6 +91,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     graph_parser.add_argument("--corpus-dir", required=True, type=Path)
     graph_parser.add_argument("--output-dir", required=True, type=Path)
+    graph_parser.add_argument("--netlist-name", default="design.json")
+    graph_parser.add_argument("--top-module")
+
+    vectorize_parser = subparsers.add_parser(
+        "vectorize-graphs",
+        help="Freeze a graph feature schema and write numeric graph JSON files.",
+    )
+    vectorize_parser.add_argument("--graphs-dir", required=True, type=Path)
+    vectorize_parser.add_argument("--output-dir", required=True, type=Path)
+    vectorize_parser.add_argument("--schema-output", required=True, type=Path)
 
     sample_parser = subparsers.add_parser(
         "prepare-graph-samples",
@@ -107,6 +117,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit_parser.add_argument("--dataset", required=True, type=Path)
     audit_parser.add_argument("--graphs-dir", type=Path)
+
+    sample_audit_parser = subparsers.add_parser(
+        "audit-samples",
+        help="Summarize split safety and critical-path mapping for graph samples.",
+    )
+    sample_audit_parser.add_argument("--samples", required=True, type=Path)
 
     return parser
 
@@ -161,7 +177,18 @@ def main() -> None:
             )
         )
     elif args.command == "extract-graphs":
-        write_graphs_from_corpus(args.corpus_dir, args.output_dir)
+        write_graphs_from_corpus(
+            args.corpus_dir,
+            args.output_dir,
+            netlist_name=args.netlist_name,
+            top_module=args.top_module,
+        )
+    elif args.command == "vectorize-graphs":
+        write_vectorized_graphs(
+            args.graphs_dir,
+            args.output_dir,
+            schema_path=args.schema_output,
+        )
     elif args.command == "prepare-graph-samples":
         write_graph_sample_manifest(
             args.dataset,
@@ -173,6 +200,14 @@ def main() -> None:
         print(
             json.dumps(
                 audit_dataset(args.dataset, graph_dir=args.graphs_dir),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "audit-samples":
+        print(
+            json.dumps(
+                audit_graph_samples(args.samples),
                 indent=2,
                 sort_keys=True,
             )

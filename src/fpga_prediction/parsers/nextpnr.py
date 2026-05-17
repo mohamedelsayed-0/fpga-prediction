@@ -31,6 +31,7 @@ def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, 
     metadata = {
         "nextpnr_fmax": fmax_entries,
         "nextpnr_utilization": utilization,
+        "critical_path": _extract_clock_critical_path(report),
     }
     return (
         TimingMetrics(
@@ -61,3 +62,32 @@ def _used(utilization: dict[str, Any], resource: str) -> int | None:
     if resource not in utilization:
         return None
     return int(utilization[resource]["used"])
+
+
+def _extract_clock_critical_path(report: dict[str, Any]) -> dict[str, Any] | None:
+    for path in report.get("critical_paths", []):
+        if path.get("from") != path.get("to"):
+            continue
+
+        cells: list[str] = []
+        logic_delay_ns = 0.0
+        routing_delay_ns = 0.0
+        for step in path.get("path", []):
+            if step.get("type") == "routing":
+                routing_delay_ns += float(step.get("delay", 0.0))
+            else:
+                logic_delay_ns += float(step.get("delay", 0.0))
+
+            for endpoint in ("from", "to"):
+                cell = step.get(endpoint, {}).get("cell")
+                if cell and cell not in cells:
+                    cells.append(cell)
+
+        return {
+            "clock": path.get("from"),
+            "cells": cells,
+            "logic_delay_ns": logic_delay_ns,
+            "routing_delay_ns": routing_delay_ns,
+            "total_delay_ns": logic_delay_ns + routing_delay_ns,
+        }
+    return None

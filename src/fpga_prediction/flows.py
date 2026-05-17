@@ -76,6 +76,8 @@ def nextpnr_ice40_command(
         "--pcf-allow-unconstrained",
         "--report",
         "nextpnr_report.json",
+        "--write",
+        "routed.json",
         "--log",
         "nextpnr.log",
     ]

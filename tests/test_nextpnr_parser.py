@@ -13,6 +13,32 @@ class NextpnrParserTests(unittest.TestCase):
                     "ICESTORM_LC": {"used": 42, "available": 7680},
                     "ICESTORM_RAM": {"used": 1, "available": 32},
                 },
+                "critical_paths": [
+                    {
+                        "from": "posedge clk",
+                        "to": "posedge clk",
+                        "path": [
+                            {
+                                "type": "clk-to-q",
+                                "delay": 0.5,
+                                "from": {"cell": "a"},
+                                "to": {"cell": "a"},
+                            },
+                            {
+                                "type": "routing",
+                                "delay": 1.0,
+                                "from": {"cell": "a"},
+                                "to": {"cell": "b"},
+                            },
+                            {
+                                "type": "setup",
+                                "delay": 0.25,
+                                "from": {"cell": "b"},
+                                "to": {"cell": "b"},
+                            },
+                        ],
+                    }
+                ],
             }
         )
 
@@ -24,6 +50,8 @@ class NextpnrParserTests(unittest.TestCase):
         self.assertEqual(utilization.lut_count, 42)
         self.assertEqual(utilization.bram_count, 1)
         self.assertIn("nextpnr_fmax", metadata)
+        self.assertEqual(metadata["critical_path"]["cells"], ["a", "b"])
+        self.assertEqual(metadata["critical_path"]["routing_delay_ns"], 1.0)
 
     def test_parse_yosys_netlist_counts_cells(self) -> None:
         netlist = json.dumps(
