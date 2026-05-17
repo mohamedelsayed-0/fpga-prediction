@@ -92,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     sweep_parser.add_argument("--device", default="hx8k")
     sweep_parser.add_argument("--package", default="ct256")
     sweep_parser.add_argument("--route-seeds", nargs="+", type=int)
+    sweep_parser.add_argument("--resume", action="store_true")
 
     baseline_parser = subparsers.add_parser(
         "train-baseline",
@@ -204,6 +205,7 @@ def main() -> None:
             device=args.device,
             package=args.package,
             route_seeds=args.route_seeds,
+            resume=args.resume,
         )
     elif args.command == "train-baseline":
         print(

@@ -66,6 +66,7 @@ def run_openflow_corpus(
     route_seed: int | None = None,
     continue_on_error: bool = False,
     failure_output_path: str | Path | None = None,
+    skip_run_keys: set[tuple[str, float, int | None]] | None = None,
     runner: RunCommand = subprocess.run,
 ) -> list[FpgaRunRecord]:
     root = Path(corpus_dir)
@@ -74,6 +75,17 @@ def run_openflow_corpus(
     for line in (root / "manifest.jsonl").read_text(encoding="utf-8").splitlines():
         entry = json.loads(line)
         design_dir = root / Path(entry["rtl_path"]).parent
+        run_key = _run_key(
+            entry["design_id"],
+            entry["target_clock_mhz"],
+            route_seed=route_seed,
+        )
+        if skip_run_keys is not None and run_key in skip_run_keys:
+            print(
+                f"[openflow] skipping {entry['design_id']} @ {entry['target_clock_mhz']:.3f} MHz",
+                flush=True,
+            )
+            continue
         seed_suffix = f", seed {route_seed}" if route_seed is not None else ""
         print(
             f"[openflow] {entry['design_id']} @ {entry['target_clock_mhz']:.3f} MHz{seed_suffix}",
@@ -132,6 +144,8 @@ def run_openflow_corpus(
         )
         append_jsonl(output_path, record)
         records.append(record)
+        if skip_run_keys is not None:
+            skip_run_keys.add(run_key)
 
     return records
 
@@ -145,6 +159,7 @@ def run_openflow_sweep(
     device: str = "hx8k",
     package: str = "ct256",
     route_seeds: list[int] | None = None,
+    resume: bool = False,
     continue_on_error: bool = True,
     specs: list[Any] | None = None,
     runner: RunCommand = subprocess.run,
@@ -152,6 +167,7 @@ def run_openflow_sweep(
     root = Path(output_root)
     records: list[FpgaRunRecord] = []
     selected_specs = specs or default_design_specs()
+    completed_run_keys = _existing_run_keys(dataset_path) if resume else None
 
     seeds = route_seeds or [None]
     for route_seed in seeds:
@@ -172,6 +188,7 @@ def run_openflow_sweep(
                     route_seed=route_seed,
                     continue_on_error=continue_on_error,
                     failure_output_path=failure_output_path,
+                    skip_run_keys=completed_run_keys,
                     runner=runner,
                 )
             )
@@ -227,3 +244,30 @@ def _sweep_corpus_dir(root: Path, frequency_mhz: float, *, route_seed: int | Non
     if route_seed is None:
         return root / _frequency_dir_name(frequency_mhz)
     return root / f"seed_{route_seed}" / _frequency_dir_name(frequency_mhz)
+
+
+def _existing_run_keys(path: str | Path) -> set[tuple[str, float, int | None]]:
+    dataset_path = Path(path)
+    if not dataset_path.exists():
+        return set()
+    return {
+        _run_key(
+            row["design_id"],
+            row["target_clock_mhz"],
+            route_seed=row.get("metadata", {}).get("route_seed"),
+        )
+        for row in (
+            json.loads(line)
+            for line in dataset_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+    }
+
+
+def _run_key(
+    design_id: str,
+    target_clock_mhz: float,
+    *,
+    route_seed: int | None,
+) -> tuple[str, float, int | None]:
+    return design_id, float(target_clock_mhz), route_seed

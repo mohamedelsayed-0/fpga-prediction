@@ -221,6 +221,44 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertTrue(seeded_dir_exists)
 
+    def test_run_openflow_sweep_resume_skips_existing_runs(self) -> None:
+        spec = DesignSpec(
+            design_id="pipe_w8_s4",
+            family=DesignFamily.PIPELINE_CHAIN,
+            width=8,
+            stages=4,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dataset_path = root / "runs.jsonl"
+            dataset_path.write_text(
+                json.dumps(
+                    {
+                        "design_id": "pipe_w8_s4",
+                        "target_clock_mhz": 100.0,
+                        "metadata": {"route_seed": 5},
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            def fake_runner(*args, **kwargs):
+                raise AssertionError("resume should skip completed runs")
+
+            records = run_openflow_sweep(
+                root / "sweep",
+                frequencies_mhz=[100.0],
+                route_seeds=[5],
+                dataset_path=dataset_path,
+                specs=[spec],
+                resume=True,
+                runner=fake_runner,
+            )
+
+        self.assertEqual(records, [])
+
 
 if __name__ == "__main__":
     unittest.main()
