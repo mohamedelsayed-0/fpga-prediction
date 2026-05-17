@@ -23,6 +23,15 @@ FEATURE_COLUMNS = [
     "ff_count",
     "bram_count",
 ]
+GRAPH_FEATURE_COLUMNS = [
+    "node_count",
+    "edge_count",
+    "mean_fanin",
+    "mean_fanout",
+    "lut_nodes",
+    "ff_nodes",
+    "carry_nodes",
+]
 
 
 def load_feature_frame(path: str | Path) -> pd.DataFrame:
@@ -50,7 +59,44 @@ def load_feature_frame(path: str | Path) -> pd.DataFrame:
     return frame.dropna(subset=["wns_ns", "timing_met"])
 
 
-def evaluate_baseline(frame: pd.DataFrame, *, n_splits: int = 3) -> dict[str, Any]:
+def load_graph_feature_frame(path: str | Path) -> pd.DataFrame:
+    rows = []
+    for graph_path in Path(path).glob("*.json"):
+        graph = json.loads(graph_path.read_text(encoding="utf-8"))
+        nodes = graph["nodes"]
+        node_count = len(nodes)
+        rows.append(
+            {
+                "design_id": graph["design_id"],
+                "node_count": node_count,
+                "edge_count": len(graph["edges"]),
+                "mean_fanin": (
+                    sum(node["fanin"] for node in nodes) / node_count if node_count else 0.0
+                ),
+                "mean_fanout": (
+                    sum(node["fanout"] for node in nodes) / node_count if node_count else 0.0
+                ),
+                "lut_nodes": sum(node["cell_type"] == "SB_LUT4" for node in nodes),
+                "ff_nodes": sum(
+                    node["cell_type"].startswith("SB_DFF") for node in nodes
+                ),
+                "carry_nodes": sum(node["cell_type"] == "SB_CARRY" for node in nodes),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def attach_graph_features(frame: pd.DataFrame, graph_dir: str | Path) -> pd.DataFrame:
+    graph_features = load_graph_feature_frame(graph_dir)
+    return frame.merge(graph_features, on="design_id", how="inner")
+
+
+def evaluate_baseline(
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str] | None = None,
+    n_splits: int = 3,
+) -> dict[str, Any]:
     groups = frame["design_id"]
     unique_group_count = groups.nunique()
     if unique_group_count < 2:
@@ -70,7 +116,8 @@ def evaluate_baseline(frame: pd.DataFrame, *, n_splits: int = 3) -> dict[str, An
         "roc_auc": [],
     }
 
-    features = frame[FEATURE_COLUMNS]
+    selected_features = feature_columns or FEATURE_COLUMNS
+    features = frame[selected_features]
     wns = frame["wns_ns"]
     timing_met = frame["timing_met"].astype(int)
 
@@ -107,14 +154,18 @@ def evaluate_baseline(frame: pd.DataFrame, *, n_splits: int = 3) -> dict[str, An
     return {
         "rows": int(len(frame)),
         "designs": int(unique_group_count),
-        "features": FEATURE_COLUMNS,
+        "features": selected_features,
         "regression": _average_scores(regression_scores),
         "classification": _average_scores(classification_scores),
     }
 
 
-def train_and_evaluate(path: str | Path) -> dict[str, Any]:
-    return evaluate_baseline(load_feature_frame(path))
+def train_and_evaluate(path: str | Path, *, graph_dir: str | Path | None = None) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if graph_dir is None:
+        return evaluate_baseline(frame)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_baseline(frame, feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS)
 
 
 def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:

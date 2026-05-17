@@ -64,6 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Evaluate the first global-feature timing baseline on a JSONL dataset.",
     )
     baseline_parser.add_argument("--dataset", required=True, type=Path)
+    baseline_parser.add_argument("--graphs-dir", type=Path)
 
     graph_parser = subparsers.add_parser(
         "extract-graphs",
@@ -106,7 +107,13 @@ def main() -> None:
             package=args.package,
         )
     elif args.command == "train-baseline":
-        print(json.dumps(train_and_evaluate(args.dataset), indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                train_and_evaluate(args.dataset, graph_dir=args.graphs_dir),
+                indent=2,
+                sort_keys=True,
+            )
+        )
     elif args.command == "extract-graphs":
         write_graphs_from_corpus(args.corpus_dir, args.output_dir)
 
