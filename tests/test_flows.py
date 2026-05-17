@@ -5,9 +5,11 @@ from pathlib import Path
 from fpga_prediction.corpus import write_corpus
 from fpga_prediction.designs import DesignFamily, DesignSpec
 from fpga_prediction.flows import (
+    nextpnr_ice40_command,
     render_vivado_tcl,
     vivado_batch_command,
     write_vivado_jobs,
+    yosys_ice40_command,
 )
 
 
@@ -42,6 +44,39 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(
             vivado_batch_command(Path("run_vivado.tcl")),
             ["vivado", "-mode", "batch", "-source", "run_vivado.tcl"],
+        )
+
+    def test_yosys_ice40_command(self) -> None:
+        self.assertEqual(
+            yosys_ice40_command(top_module="pipe_w8_s4"),
+            [
+                "yosys",
+                "-p",
+                "read_verilog design.v; synth_ice40 -top pipe_w8_s4 -json design.json",
+            ],
+        )
+
+    def test_nextpnr_ice40_command(self) -> None:
+        self.assertEqual(
+            nextpnr_ice40_command(target_clock_mhz=200.0),
+            [
+                "nextpnr-ice40",
+                "--hx8k",
+                "--package",
+                "ct256",
+                "--json",
+                "design.json",
+                "--asc",
+                "design.asc",
+                "--freq",
+                "200.0",
+                "--timing-allow-fail",
+                "--pcf-allow-unconstrained",
+                "--report",
+                "nextpnr_report.json",
+                "--log",
+                "nextpnr.log",
+            ],
         )
 
 

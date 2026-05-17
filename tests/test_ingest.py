@@ -1,6 +1,6 @@
 import unittest
 
-from fpga_prediction.ingest import build_run_record
+from fpga_prediction.ingest import build_nextpnr_run_record, build_run_record
 
 
 class IngestTests(unittest.TestCase):
@@ -34,6 +34,20 @@ class IngestTests(unittest.TestCase):
                 timing_report="",
                 utilization_report="",
             )
+
+    def test_build_nextpnr_run_record_merges_report_and_netlist_metrics(self) -> None:
+        record = build_nextpnr_run_record(
+            design_id="pipe_w8_s4",
+            device="ice40-hx8k-ct256",
+            target_clock_mhz=200.0,
+            nextpnr_report='{"fmax":{"clk":{"achieved":250.0,"constraint":200.0}},"utilization":{"ICESTORM_LC":{"used":42,"available":7680},"ICESTORM_RAM":{"used":0,"available":32}}}',
+            yosys_netlist='{"modules":{"pipe_w8_s4":{"cells":{"a":{"type":"SB_LUT4"},"b":{"type":"SB_DFF"}}}}}',
+        )
+
+        self.assertEqual(record.tool, "nextpnr-ice40")
+        self.assertAlmostEqual(record.timing.wns_ns, 1.0)
+        self.assertEqual(record.utilization.lut_count, 1)
+        self.assertEqual(record.utilization.ff_count, 1)
 
 
 if __name__ == "__main__":

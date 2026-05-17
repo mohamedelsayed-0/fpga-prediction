@@ -7,7 +7,7 @@ from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
 from fpga_prediction.ingest import build_run_record
-from fpga_prediction.runner import run_vivado_corpus
+from fpga_prediction.runner import run_openflow_corpus, run_vivado_corpus
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -47,6 +47,15 @@ def build_parser() -> argparse.ArgumentParser:
     run_vivado_parser.add_argument("--corpus-dir", required=True, type=Path)
     run_vivado_parser.add_argument("--output", required=True, type=Path)
 
+    run_openflow_parser = subparsers.add_parser(
+        "run-openflow-corpus",
+        help="Run Yosys + nextpnr-ice40 on every design in a corpus.",
+    )
+    run_openflow_parser.add_argument("--corpus-dir", required=True, type=Path)
+    run_openflow_parser.add_argument("--output", required=True, type=Path)
+    run_openflow_parser.add_argument("--device", default="hx8k")
+    run_openflow_parser.add_argument("--package", default="ct256")
+
     return parser
 
 
@@ -73,6 +82,13 @@ def main() -> None:
         write_vivado_jobs(args.corpus_dir, part=args.part)
     elif args.command == "run-vivado-corpus":
         run_vivado_corpus(args.corpus_dir, output_path=args.output)
+    elif args.command == "run-openflow-corpus":
+        run_openflow_corpus(
+            args.corpus_dir,
+            output_path=args.output,
+            device=args.device,
+            package=args.package,
+        )
 
 
 if __name__ == "__main__":

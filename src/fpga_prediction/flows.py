@@ -48,3 +48,34 @@ def write_vivado_jobs(
 
 def vivado_batch_command(script_path: str | Path) -> list[str]:
     return ["vivado", "-mode", "batch", "-source", str(script_path)]
+
+
+def yosys_ice40_command(*, top_module: str) -> list[str]:
+    script = f"read_verilog design.v; synth_ice40 -top {top_module} -json design.json"
+    return ["yosys", "-p", script]
+
+
+def nextpnr_ice40_command(
+    *,
+    target_clock_mhz: float,
+    device: str = "hx8k",
+    package: str = "ct256",
+) -> list[str]:
+    return [
+        "nextpnr-ice40",
+        f"--{device}",
+        "--package",
+        package,
+        "--json",
+        "design.json",
+        "--asc",
+        "design.asc",
+        "--freq",
+        str(target_clock_mhz),
+        "--timing-allow-fail",
+        "--pcf-allow-unconstrained",
+        "--report",
+        "nextpnr_report.json",
+        "--log",
+        "nextpnr.log",
+    ]

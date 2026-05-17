@@ -17,6 +17,7 @@ class DesignRenderingTests(unittest.TestCase):
         self.assertIn("module adder_tree_w8_s3", rtl)
         self.assertIn("input  wire [63:0] data_in", rtl)
         self.assertIn("output reg  [10:0] data_out", rtl)
+        self.assertIn("input_stage[input_reg_idx] <= data_in", rtl)
         self.assertIn("level_3", rtl)
 
     def test_render_fir_filter(self) -> None:
