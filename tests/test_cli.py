@@ -25,7 +25,7 @@ class CliTests(unittest.TestCase):
             manifest_path = Path(tmpdir) / "manifest.jsonl"
 
             self.assertTrue(manifest_path.exists())
-            self.assertEqual(len(manifest_path.read_text().splitlines()), 9)
+            self.assertEqual(len(manifest_path.read_text().splitlines()), 18)
 
     def test_prepare_vivado_jobs_command_writes_scripts(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -57,7 +57,7 @@ class CliTests(unittest.TestCase):
 
             scripts = sorted(Path(tmpdir).glob("*/run_vivado.tcl"))
 
-        self.assertEqual(len(scripts), 9)
+        self.assertEqual(len(scripts), 18)
 
     def test_extract_graphs_command_writes_graph_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

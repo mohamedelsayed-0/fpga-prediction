@@ -10,13 +10,22 @@ from fpga_prediction.designs import DesignFamily, DesignSpec, render_verilog
 def default_design_specs() -> list[DesignSpec]:
     return [
         DesignSpec("adder_tree_w8_s2", DesignFamily.ADDER_TREE, width=8, stages=2),
-        DesignSpec("adder_tree_w16_s3", DesignFamily.ADDER_TREE, width=16, stages=3),
+        DesignSpec("adder_tree_w8_s3", DesignFamily.ADDER_TREE, width=8, stages=3),
         DesignSpec("adder_tree_w8_s4", DesignFamily.ADDER_TREE, width=8, stages=4),
+        DesignSpec("adder_tree_w12_s2", DesignFamily.ADDER_TREE, width=12, stages=2),
+        DesignSpec("adder_tree_w12_s3", DesignFamily.ADDER_TREE, width=12, stages=3),
+        DesignSpec("adder_tree_w16_s3", DesignFamily.ADDER_TREE, width=16, stages=3),
         DesignSpec("fir_w8_t4", DesignFamily.FIR_FILTER, width=8, stages=1, taps=4),
+        DesignSpec("fir_w8_t8", DesignFamily.FIR_FILTER, width=8, stages=1, taps=8),
+        DesignSpec("fir_w12_t4", DesignFamily.FIR_FILTER, width=12, stages=1, taps=4),
         DesignSpec("fir_w12_t8", DesignFamily.FIR_FILTER, width=12, stages=1, taps=8),
+        DesignSpec("fir_w16_t8", DesignFamily.FIR_FILTER, width=16, stages=1, taps=8),
         DesignSpec("fir_w16_t16", DesignFamily.FIR_FILTER, width=16, stages=1, taps=16),
         DesignSpec("pipe_w8_s4", DesignFamily.PIPELINE_CHAIN, width=8, stages=4),
+        DesignSpec("pipe_w8_s8", DesignFamily.PIPELINE_CHAIN, width=8, stages=8),
+        DesignSpec("pipe_w16_s4", DesignFamily.PIPELINE_CHAIN, width=16, stages=4),
         DesignSpec("pipe_w16_s8", DesignFamily.PIPELINE_CHAIN, width=16, stages=8),
+        DesignSpec("pipe_w32_s8", DesignFamily.PIPELINE_CHAIN, width=32, stages=8),
         DesignSpec("pipe_w32_s16", DesignFamily.PIPELINE_CHAIN, width=32, stages=16),
     ]
 
