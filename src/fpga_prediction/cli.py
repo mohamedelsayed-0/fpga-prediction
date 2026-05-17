@@ -17,6 +17,7 @@ from fpga_prediction.corpus import (
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
 from fpga_prediction.graph import write_graphs_from_corpus, write_vectorized_graphs
+from fpga_prediction.gnn import train_and_evaluate_gnn
 from fpga_prediction.ingest import build_run_record
 from fpga_prediction.runner import (
     run_openflow_corpus,
@@ -145,6 +146,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sample_audit_parser.add_argument("--samples", required=True, type=Path)
 
+    gnn_parser = subparsers.add_parser(
+        "train-gnn",
+        help="Train a first graph timing model from prepared graph samples.",
+    )
+    gnn_parser.add_argument("--samples", required=True, type=Path)
+    gnn_parser.add_argument("--epochs", type=int, default=20)
+    gnn_parser.add_argument("--hidden-dim", type=int, default=32)
+    gnn_parser.add_argument("--message-passing-steps", type=int, default=2)
+    gnn_parser.add_argument("--learning-rate", type=float, default=1e-3)
+    gnn_parser.add_argument("--seed", type=int, default=0)
+
     return parser
 
 
@@ -242,6 +254,21 @@ def main() -> None:
         print(
             json.dumps(
                 audit_graph_samples(args.samples),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "train-gnn":
+        print(
+            json.dumps(
+                train_and_evaluate_gnn(
+                    args.samples,
+                    hidden_dim=args.hidden_dim,
+                    message_passing_steps=args.message_passing_steps,
+                    epochs=args.epochs,
+                    learning_rate=args.learning_rate,
+                    seed=args.seed,
+                ),
                 indent=2,
                 sort_keys=True,
             )
