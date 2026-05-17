@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
+from fpga_prediction.baseline import train_and_evaluate
 from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
@@ -56,6 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     run_openflow_parser.add_argument("--device", default="hx8k")
     run_openflow_parser.add_argument("--package", default="ct256")
 
+    baseline_parser = subparsers.add_parser(
+        "train-baseline",
+        help="Evaluate the first global-feature timing baseline on a JSONL dataset.",
+    )
+    baseline_parser.add_argument("--dataset", required=True, type=Path)
+
     return parser
 
 
@@ -89,6 +97,8 @@ def main() -> None:
             device=args.device,
             package=args.package,
         )
+    elif args.command == "train-baseline":
+        print(json.dumps(train_and_evaluate(args.dataset), indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":
