@@ -3,8 +3,11 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
+from fpga_prediction.flows import write_vivado_jobs
 from fpga_prediction.ingest import build_run_record
+from fpga_prediction.runner import run_vivado_corpus
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,6 +26,27 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser.add_argument("--device")
     ingest_parser.add_argument("--target-clock-mhz", type=float)
 
+    corpus_parser = subparsers.add_parser(
+        "generate-corpus",
+        help="Write a starter corpus of parameterized RTL designs.",
+    )
+    corpus_parser.add_argument("--output-dir", required=True, type=Path)
+    corpus_parser.add_argument("--target-clock-mhz", required=True, type=float)
+
+    vivado_parser = subparsers.add_parser(
+        "prepare-vivado-jobs",
+        help="Write a batch Vivado Tcl script into every design folder in a corpus.",
+    )
+    vivado_parser.add_argument("--corpus-dir", required=True, type=Path)
+    vivado_parser.add_argument("--part", required=True)
+
+    run_vivado_parser = subparsers.add_parser(
+        "run-vivado-corpus",
+        help="Run every Vivado job in a corpus and append parsed rows to a dataset.",
+    )
+    run_vivado_parser.add_argument("--corpus-dir", required=True, type=Path)
+    run_vivado_parser.add_argument("--output", required=True, type=Path)
+
     return parser
 
 
@@ -39,6 +63,16 @@ def main() -> None:
             utilization_report=args.utilization_report.read_text(encoding="utf-8"),
         )
         append_jsonl(args.output, record)
+    elif args.command == "generate-corpus":
+        write_corpus(
+            args.output_dir,
+            default_design_specs(),
+            target_clock_mhz=args.target_clock_mhz,
+        )
+    elif args.command == "prepare-vivado-jobs":
+        write_vivado_jobs(args.corpus_dir, part=args.part)
+    elif args.command == "run-vivado-corpus":
+        run_vivado_corpus(args.corpus_dir, output_path=args.output)
 
 
 if __name__ == "__main__":
