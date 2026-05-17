@@ -59,6 +59,36 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(len(scripts), 9)
 
+    def test_extract_graphs_command_writes_graph_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            corpus_dir = Path(tmpdir) / "corpus"
+            design_dir = corpus_dir / "demo"
+            design_dir.mkdir(parents=True)
+            (corpus_dir / "manifest.jsonl").write_text(
+                '{"design_id":"demo","rtl_path":"demo/design.v"}\n',
+                encoding="utf-8",
+            )
+            (design_dir / "design.json").write_text(
+                '{"modules":{"demo":{"cells":{}}}}',
+                encoding="utf-8",
+            )
+
+            with patch(
+                "sys.argv",
+                [
+                    "fpga-prediction",
+                    "extract-graphs",
+                    "--corpus-dir",
+                    str(corpus_dir),
+                    "--output-dir",
+                    str(Path(tmpdir) / "graphs"),
+                ],
+            ):
+                main()
+
+            graph_path = Path(tmpdir) / "graphs" / "demo.json"
+            self.assertTrue(graph_path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

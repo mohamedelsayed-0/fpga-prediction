@@ -8,6 +8,7 @@ from fpga_prediction.baseline import train_and_evaluate
 from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
+from fpga_prediction.graph import write_graphs_from_corpus
 from fpga_prediction.ingest import build_run_record
 from fpga_prediction.runner import run_openflow_corpus, run_vivado_corpus
 
@@ -64,6 +65,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     baseline_parser.add_argument("--dataset", required=True, type=Path)
 
+    graph_parser = subparsers.add_parser(
+        "extract-graphs",
+        help="Extract cell-level graph JSON files from synthesized corpus netlists.",
+    )
+    graph_parser.add_argument("--corpus-dir", required=True, type=Path)
+    graph_parser.add_argument("--output-dir", required=True, type=Path)
+
     return parser
 
 
@@ -99,6 +107,8 @@ def main() -> None:
         )
     elif args.command == "train-baseline":
         print(json.dumps(train_and_evaluate(args.dataset), indent=2, sort_keys=True))
+    elif args.command == "extract-graphs":
+        write_graphs_from_corpus(args.corpus_dir, args.output_dir)
 
 
 if __name__ == "__main__":
