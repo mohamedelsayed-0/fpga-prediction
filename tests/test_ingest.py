@@ -42,12 +42,14 @@ class IngestTests(unittest.TestCase):
             target_clock_mhz=200.0,
             nextpnr_report='{"fmax":{"clk":{"achieved":250.0,"constraint":200.0}},"utilization":{"ICESTORM_LC":{"used":42,"available":7680},"ICESTORM_RAM":{"used":0,"available":32}}}',
             yosys_netlist='{"modules":{"pipe_w8_s4":{"cells":{"a":{"type":"SB_LUT4"},"b":{"type":"SB_DFF"}}}}}',
+            design_metadata={"family": "pipeline_chain", "width": 8},
         )
 
         self.assertEqual(record.tool, "nextpnr-ice40")
         self.assertAlmostEqual(record.timing.wns_ns, 1.0)
         self.assertEqual(record.utilization.lut_count, 1)
         self.assertEqual(record.utilization.ff_count, 1)
+        self.assertEqual(record.metadata["design"]["family"], "pipeline_chain")
 
 
 if __name__ == "__main__":

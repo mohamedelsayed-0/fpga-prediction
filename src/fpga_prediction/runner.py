@@ -4,7 +4,9 @@ import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import (
     nextpnr_ice40_command,
@@ -61,6 +63,8 @@ def run_openflow_corpus(
     output_path: str | Path,
     device: str = "hx8k",
     package: str = "ct256",
+    continue_on_error: bool = False,
+    failure_output_path: str | Path | None = None,
     runner: RunCommand = subprocess.run,
 ) -> list[FpgaRunRecord]:
     root = Path(corpus_dir)
@@ -70,23 +74,43 @@ def run_openflow_corpus(
         entry = json.loads(line)
         design_dir = root / Path(entry["rtl_path"]).parent
 
-        with (design_dir / "yosys.log").open("w", encoding="utf-8") as yosys_log:
+        try:
+            with (design_dir / "yosys.log").open("w", encoding="utf-8") as yosys_log:
+                runner(
+                    yosys_ice40_command(top_module=entry["design_id"]),
+                    cwd=design_dir,
+                    check=True,
+                    stdout=yosys_log,
+                )
+        except subprocess.CalledProcessError as exc:
+            _handle_openflow_failure(
+                exc,
+                entry=entry,
+                stage="yosys",
+                failure_output_path=failure_output_path,
+                continue_on_error=continue_on_error,
+            )
+            continue
+
+        try:
             runner(
-                yosys_ice40_command(top_module=entry["design_id"]),
+                nextpnr_ice40_command(
+                    target_clock_mhz=entry["target_clock_mhz"],
+                    device=device,
+                    package=package,
+                ),
                 cwd=design_dir,
                 check=True,
-                stdout=yosys_log,
             )
-
-        runner(
-            nextpnr_ice40_command(
-                target_clock_mhz=entry["target_clock_mhz"],
-                device=device,
-                package=package,
-            ),
-            cwd=design_dir,
-            check=True,
-        )
+        except subprocess.CalledProcessError as exc:
+            _handle_openflow_failure(
+                exc,
+                entry=entry,
+                stage="nextpnr",
+                failure_output_path=failure_output_path,
+                continue_on_error=continue_on_error,
+            )
+            continue
 
         record = build_nextpnr_run_record(
             design_id=entry["design_id"],
@@ -96,8 +120,90 @@ def run_openflow_corpus(
                 encoding="utf-8"
             ),
             yosys_netlist=(design_dir / "design.json").read_text(encoding="utf-8"),
+            design_metadata=_design_metadata_from_entry(entry),
         )
         append_jsonl(output_path, record)
         records.append(record)
 
     return records
+
+
+def run_openflow_sweep(
+    output_root: str | Path,
+    *,
+    frequencies_mhz: list[float],
+    dataset_path: str | Path,
+    failure_output_path: str | Path | None = None,
+    device: str = "hx8k",
+    package: str = "ct256",
+    continue_on_error: bool = True,
+    specs: list[Any] | None = None,
+    runner: RunCommand = subprocess.run,
+) -> list[FpgaRunRecord]:
+    root = Path(output_root)
+    records: list[FpgaRunRecord] = []
+    selected_specs = specs or default_design_specs()
+
+    for frequency in frequencies_mhz:
+        corpus_dir = root / _frequency_dir_name(frequency)
+        write_corpus(
+            corpus_dir,
+            selected_specs,
+            target_clock_mhz=frequency,
+        )
+        records.extend(
+            run_openflow_corpus(
+                corpus_dir,
+                output_path=dataset_path,
+                device=device,
+                package=package,
+                continue_on_error=continue_on_error,
+                failure_output_path=failure_output_path,
+                runner=runner,
+            )
+        )
+
+    return records
+
+
+def _handle_openflow_failure(
+    exc: subprocess.CalledProcessError,
+    *,
+    entry: dict[str, Any],
+    stage: str,
+    failure_output_path: str | Path | None,
+    continue_on_error: bool,
+) -> None:
+    if failure_output_path is not None:
+        _append_jsonl(
+            failure_output_path,
+            {
+                "design_id": entry["design_id"],
+                "target_clock_mhz": entry.get("target_clock_mhz"),
+                "stage": stage,
+                "returncode": exc.returncode,
+                "command": list(exc.cmd) if isinstance(exc.cmd, (list, tuple)) else exc.cmd,
+            },
+        )
+    if not continue_on_error:
+        raise exc
+
+
+def _append_jsonl(path: str | Path, payload: dict[str, Any]) -> None:
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, sort_keys=True))
+        handle.write("\n")
+
+
+def _design_metadata_from_entry(entry: dict[str, Any]) -> dict[str, object]:
+    keys = ("family", "width", "stages", "taps")
+    return {key: entry[key] for key in keys if key in entry}
+
+
+def _frequency_dir_name(frequency_mhz: float) -> str:
+    frequency = float(frequency_mhz)
+    if frequency.is_integer():
+        return f"{int(frequency)}mhz"
+    return f"{str(frequency).replace('.', 'p')}mhz"

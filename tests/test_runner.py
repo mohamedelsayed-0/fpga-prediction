@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,11 @@ from pathlib import Path
 from fpga_prediction.corpus import write_corpus
 from fpga_prediction.designs import DesignFamily, DesignSpec
 from fpga_prediction.flows import write_vivado_jobs
-from fpga_prediction.runner import run_openflow_corpus, run_vivado_corpus
+from fpga_prediction.runner import (
+    run_openflow_corpus,
+    run_openflow_sweep,
+    run_vivado_corpus,
+)
 
 
 class RunnerTests(unittest.TestCase):
@@ -92,6 +97,85 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertEqual(row["tool"], "nextpnr-ice40")
         self.assertEqual(row["utilization"]["ff_count"], 1)
+        self.assertEqual(row["metadata"]["design"]["family"], "pipeline_chain")
+
+    def test_run_openflow_corpus_records_failures_and_continues(self) -> None:
+        specs = [
+            DesignSpec("pipe_a", DesignFamily.PIPELINE_CHAIN, width=8, stages=4),
+            DesignSpec("pipe_b", DesignFamily.PIPELINE_CHAIN, width=8, stages=8),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            write_corpus(root / "corpus", specs, target_clock_mhz=200.0)
+
+            def fake_runner(command, *, cwd, check, **kwargs):
+                design_dir = Path(cwd)
+                if command[0] == "yosys":
+                    design_id = design_dir.name
+                    (design_dir / "design.json").write_text(
+                        json.dumps({"modules": {design_id: {"cells": {}}}}),
+                        encoding="utf-8",
+                    )
+                    return None
+                if design_dir.name == "pipe_a":
+                    raise subprocess.CalledProcessError(255, command)
+                (design_dir / "nextpnr_report.json").write_text(
+                    '{"fmax":{"clk":{"achieved":250.0,"constraint":200.0}},"utilization":{"ICESTORM_LC":{"used":42,"available":7680},"ICESTORM_RAM":{"used":0,"available":32}}}',
+                    encoding="utf-8",
+                )
+                return None
+
+            records = run_openflow_corpus(
+                root / "corpus",
+                output_path=root / "runs.jsonl",
+                failure_output_path=root / "failures.jsonl",
+                continue_on_error=True,
+                runner=fake_runner,
+            )
+            failure = json.loads((root / "failures.jsonl").read_text().strip())
+
+        self.assertEqual([record.design_id for record in records], ["pipe_b"])
+        self.assertEqual(failure["design_id"], "pipe_a")
+        self.assertEqual(failure["stage"], "nextpnr")
+
+    def test_run_openflow_sweep_creates_frequency_directories(self) -> None:
+        spec = DesignSpec(
+            design_id="pipe_w8_s4",
+            family=DesignFamily.PIPELINE_CHAIN,
+            width=8,
+            stages=4,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            def fake_runner(command, *, cwd, check, **kwargs):
+                design_dir = Path(cwd)
+                if command[0] == "yosys":
+                    (design_dir / "design.json").write_text(
+                        '{"modules":{"pipe_w8_s4":{"cells":{}}}}',
+                        encoding="utf-8",
+                    )
+                else:
+                    (design_dir / "nextpnr_report.json").write_text(
+                        '{"fmax":{"clk":{"achieved":250.0,"constraint":200.0}},"utilization":{"ICESTORM_LC":{"used":0,"available":7680},"ICESTORM_RAM":{"used":0,"available":32}}}',
+                        encoding="utf-8",
+                    )
+                return None
+
+            records = run_openflow_sweep(
+                root / "sweep",
+                frequencies_mhz=[100.0, 200.0],
+                dataset_path=root / "runs.jsonl",
+                specs=[spec],
+                runner=fake_runner,
+            )
+
+            dirs = sorted(path.name for path in (root / "sweep").iterdir())
+
+        self.assertEqual(dirs, ["100mhz", "200mhz"])
+        self.assertEqual(len(records), 2)
 
 
 if __name__ == "__main__":

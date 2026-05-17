@@ -4,13 +4,19 @@ import argparse
 import json
 from pathlib import Path
 
+from fpga_prediction.audit import audit_dataset
 from fpga_prediction.baseline import train_and_evaluate
 from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
 from fpga_prediction.graph import write_graphs_from_corpus
 from fpga_prediction.ingest import build_run_record
-from fpga_prediction.runner import run_openflow_corpus, run_vivado_corpus
+from fpga_prediction.runner import (
+    run_openflow_corpus,
+    run_openflow_sweep,
+    run_vivado_corpus,
+)
+from fpga_prediction.samples import write_graph_sample_manifest
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,6 +64,19 @@ def build_parser() -> argparse.ArgumentParser:
     run_openflow_parser.add_argument("--output", required=True, type=Path)
     run_openflow_parser.add_argument("--device", default="hx8k")
     run_openflow_parser.add_argument("--package", default="ct256")
+    run_openflow_parser.add_argument("--continue-on-error", action="store_true")
+    run_openflow_parser.add_argument("--failures", type=Path)
+
+    sweep_parser = subparsers.add_parser(
+        "run-openflow-sweep",
+        help="Generate and run a repeatable open-flow clock sweep.",
+    )
+    sweep_parser.add_argument("--output-root", required=True, type=Path)
+    sweep_parser.add_argument("--output", required=True, type=Path)
+    sweep_parser.add_argument("--frequencies-mhz", required=True, nargs="+", type=float)
+    sweep_parser.add_argument("--failures", type=Path)
+    sweep_parser.add_argument("--device", default="hx8k")
+    sweep_parser.add_argument("--package", default="ct256")
 
     baseline_parser = subparsers.add_parser(
         "train-baseline",
@@ -72,6 +91,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     graph_parser.add_argument("--corpus-dir", required=True, type=Path)
     graph_parser.add_argument("--output-dir", required=True, type=Path)
+
+    sample_parser = subparsers.add_parser(
+        "prepare-graph-samples",
+        help="Join timing labels and graph paths into a leakage-safe sample manifest.",
+    )
+    sample_parser.add_argument("--dataset", required=True, type=Path)
+    sample_parser.add_argument("--graphs-dir", required=True, type=Path)
+    sample_parser.add_argument("--output", required=True, type=Path)
+    sample_parser.add_argument("--seed", type=int, default=0)
+
+    audit_parser = subparsers.add_parser(
+        "audit-dataset",
+        help="Summarize dataset completeness before model training.",
+    )
+    audit_parser.add_argument("--dataset", required=True, type=Path)
+    audit_parser.add_argument("--graphs-dir", type=Path)
 
     return parser
 
@@ -105,6 +140,17 @@ def main() -> None:
             output_path=args.output,
             device=args.device,
             package=args.package,
+            continue_on_error=args.continue_on_error,
+            failure_output_path=args.failures,
+        )
+    elif args.command == "run-openflow-sweep":
+        run_openflow_sweep(
+            args.output_root,
+            frequencies_mhz=args.frequencies_mhz,
+            dataset_path=args.output,
+            failure_output_path=args.failures,
+            device=args.device,
+            package=args.package,
         )
     elif args.command == "train-baseline":
         print(
@@ -116,6 +162,21 @@ def main() -> None:
         )
     elif args.command == "extract-graphs":
         write_graphs_from_corpus(args.corpus_dir, args.output_dir)
+    elif args.command == "prepare-graph-samples":
+        write_graph_sample_manifest(
+            args.dataset,
+            args.graphs_dir,
+            args.output,
+            seed=args.seed,
+        )
+    elif args.command == "audit-dataset":
+        print(
+            json.dumps(
+                audit_dataset(args.dataset, graph_dir=args.graphs_dir),
+                indent=2,
+                sort_keys=True,
+            )
+        )
 
 
 if __name__ == "__main__":
