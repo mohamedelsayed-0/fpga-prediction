@@ -48,7 +48,7 @@ class NextpnrParserTests(unittest.TestCase):
         self.assertEqual(timing.critical_path_delay_ns, 4.0)
         self.assertEqual(timing.fmax_mhz, 250.0)
         self.assertEqual(utilization.lut_count, 42)
-        self.assertEqual(utilization.bram_count, 1)
+        self.assertEqual(utilization.bram_count, 1.0)
         self.assertIn("nextpnr_fmax", metadata)
         self.assertEqual(metadata["critical_path"]["cells"], ["a", "b"])
         self.assertEqual(metadata["critical_path"]["routing_delay_ns"], 1.0)

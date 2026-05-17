@@ -4,8 +4,10 @@ import unittest
 from pathlib import Path
 
 from fpga_prediction.corpus import (
+    DEFAULT_SWEEP_FREQUENCIES_MHZ,
     default_design_specs,
-    render_clock_constraint,
+    render_sdc_clock_constraint,
+    render_xdc_clock_constraint,
     write_corpus,
 )
 from fpga_prediction.designs import DesignFamily, DesignSpec
@@ -21,13 +23,38 @@ class CorpusTests(unittest.TestCase):
                 DesignFamily.ADDER_TREE,
                 DesignFamily.FIR_FILTER,
                 DesignFamily.PIPELINE_CHAIN,
+                DesignFamily.FSM_CONTROLLER,
+                DesignFamily.MULTIPLIER_CHAIN,
+                DesignFamily.FIFO_BUFFER,
+                DesignFamily.MUX_FABRIC,
+                DesignFamily.STREAM_PIPELINE,
             },
         )
 
-    def test_render_clock_constraint_uses_target_frequency(self) -> None:
+    def test_default_sweep_frequencies_cover_low_and_high_slack_regions(self) -> None:
         self.assertEqual(
-            render_clock_constraint(200.0),
+            DEFAULT_SWEEP_FREQUENCIES_MHZ,
+            (25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 300.0, 400.0),
+        )
+
+    def test_default_design_specs_keep_multiple_training_designs_per_family(self) -> None:
+        counts = {
+            family: sum(spec.family is family for spec in default_design_specs())
+            for family in DesignFamily
+        }
+
+        self.assertTrue(all(count >= 8 for count in counts.values()))
+
+    def test_render_xdc_clock_constraint_uses_target_frequency(self) -> None:
+        self.assertEqual(
+            render_xdc_clock_constraint(200.0),
             "create_clock -name clk -period 5.000 [get_ports clk]\n",
+        )
+
+    def test_render_sdc_clock_constraint_uses_quartus_syntax(self) -> None:
+        self.assertEqual(
+            render_sdc_clock_constraint(200.0),
+            "create_clock -period 5.000 [get_ports clk]\n",
         )
 
     def test_write_corpus_creates_design_assets_and_manifest(self) -> None:

@@ -46,6 +46,7 @@ def load_feature_frame(path: str | Path) -> pd.DataFrame:
         flattened.append(
             {
                 "design_id": row["design_id"],
+                "family": row.get("metadata", {}).get("design", {}).get("family"),
                 "target_clock_mhz": row["target_clock_mhz"],
                 "lut_count": row["utilization"]["lut_count"] or 0,
                 "ff_count": row["utilization"]["ff_count"] or 0,
@@ -130,7 +131,7 @@ def evaluate_baseline(
 
         wns_pred = regressor.predict(features.iloc[test_idx])
         class_pred = classifier.predict(features.iloc[test_idx])
-        class_prob = classifier.predict_proba(features.iloc[test_idx])[:, 1]
+        class_prob = _positive_class_probability(classifier, features.iloc[test_idx])
 
         regression_scores["mae"].append(
             float(mean_absolute_error(wns.iloc[test_idx], wns_pred))
@@ -168,5 +169,97 @@ def train_and_evaluate(path: str | Path, *, graph_dir: str | Path | None = None)
     return evaluate_baseline(frame, feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS)
 
 
+def evaluate_cross_family(
+    frame: pd.DataFrame,
+    *,
+    train_family: str,
+    test_family: str,
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    if "family" not in frame.columns:
+        raise ValueError("Cross-family evaluation requires a family column.")
+
+    train_frame = frame[frame["family"] == train_family]
+    test_frame = frame[frame["family"] == test_family]
+    if train_frame.empty:
+        raise ValueError(f"No rows found for train family '{train_family}'.")
+    if test_frame.empty:
+        raise ValueError(f"No rows found for test family '{test_family}'.")
+
+    selected_features = feature_columns or FEATURE_COLUMNS
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    classifier = RandomForestClassifier(n_estimators=200, random_state=0)
+
+    regressor.fit(train_frame[selected_features], train_frame["wns_ns"])
+    classifier.fit(
+        train_frame[selected_features],
+        train_frame["timing_met"].astype(int),
+    )
+
+    wns_pred = regressor.predict(test_frame[selected_features])
+    class_pred = classifier.predict(test_frame[selected_features])
+    class_prob = _positive_class_probability(classifier, test_frame[selected_features])
+    test_labels = test_frame["timing_met"].astype(int)
+
+    classification = {
+        "accuracy": float(accuracy_score(test_labels, class_pred)),
+        "f1": float(f1_score(test_labels, class_pred, zero_division=0)),
+        "roc_auc": (
+            float(roc_auc_score(test_labels, class_prob))
+            if test_labels.nunique() == 2
+            else None
+        ),
+    }
+    return {
+        "train_family": train_family,
+        "test_family": test_family,
+        "train_rows": int(len(train_frame)),
+        "test_rows": int(len(test_frame)),
+        "train_designs": int(train_frame["design_id"].nunique()),
+        "test_designs": int(test_frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression": {
+            "mae": float(mean_absolute_error(test_frame["wns_ns"], wns_pred)),
+            "rmse": float(mean_squared_error(test_frame["wns_ns"], wns_pred) ** 0.5),
+            "r2": float(r2_score(test_frame["wns_ns"], wns_pred)),
+        },
+        "classification": classification,
+    }
+
+
+def train_and_evaluate_cross_family(
+    path: str | Path,
+    *,
+    train_family: str,
+    test_family: str,
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if graph_dir is None:
+        return evaluate_cross_family(
+            frame,
+            train_family=train_family,
+            test_family=test_family,
+        )
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_cross_family(
+        frame,
+        train_family=train_family,
+        test_family=test_family,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
 def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:
     return {name: (mean(values) if values else None) for name, values in scores.items()}
+
+
+def _positive_class_probability(
+    classifier: RandomForestClassifier,
+    features: pd.DataFrame,
+) -> Any:
+    probabilities = classifier.predict_proba(features)
+    classes = list(classifier.classes_)
+    if 1 not in classes:
+        return [0.0] * len(features)
+    return probabilities[:, classes.index(1)]

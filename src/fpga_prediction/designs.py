@@ -8,6 +8,11 @@ class DesignFamily(StrEnum):
     ADDER_TREE = "adder_tree"
     FIR_FILTER = "fir_filter"
     PIPELINE_CHAIN = "pipeline_chain"
+    FSM_CONTROLLER = "fsm_controller"
+    MULTIPLIER_CHAIN = "multiplier_chain"
+    FIFO_BUFFER = "fifo_buffer"
+    MUX_FABRIC = "mux_fabric"
+    STREAM_PIPELINE = "stream_pipeline"
 
 
 @dataclass(frozen=True)
@@ -31,6 +36,16 @@ def render_verilog(spec: DesignSpec) -> str:
         return _render_fir_filter(spec)
     if spec.family is DesignFamily.PIPELINE_CHAIN:
         return _render_pipeline_chain(spec)
+    if spec.family is DesignFamily.FSM_CONTROLLER:
+        return _render_fsm_controller(spec)
+    if spec.family is DesignFamily.MULTIPLIER_CHAIN:
+        return _render_multiplier_chain(spec)
+    if spec.family is DesignFamily.FIFO_BUFFER:
+        return _render_fifo_buffer(spec)
+    if spec.family is DesignFamily.MUX_FABRIC:
+        return _render_mux_fabric(spec)
+    if spec.family is DesignFamily.STREAM_PIPELINE:
+        return _render_stream_pipeline(spec)
     raise ValueError(f"Unsupported design family: {spec.family}")
 
 
@@ -164,6 +179,230 @@ def _render_pipeline_chain(spec: DesignSpec) -> str:
             ");",
             "",
             *stage_lines,
+            "endmodule",
+            "",
+        ]
+    )
+
+
+def _render_fsm_controller(spec: DesignSpec) -> str:
+    if spec.stages < 2:
+        raise ValueError("fsm_controller requires at least two states")
+
+    state_width = max(1, (spec.stages - 1).bit_length())
+    case_lines = []
+    for state in range(spec.stages):
+        next_state = (state + 1) % spec.stages
+        fallback_state = (state + 2) % spec.stages
+        case_lines.extend(
+            [
+                f"            {state_width}'d{state}: begin",
+                f"                if (condition_reg[{state % spec.width}])",
+                f"                    next_state = {state_width}'d{next_state};",
+                "                else",
+                f"                    next_state = {state_width}'d{fallback_state};",
+                "            end",
+            ]
+        )
+
+    return "\n".join(
+        [
+            f"module {spec.design_id} (",
+            "    input  wire clk,",
+            f"    input  wire [{spec.width - 1}:0] condition_in,",
+            f"    output reg  [{spec.width - 1}:0] data_out",
+            ");",
+            "",
+            f"    reg [{spec.width - 1}:0] condition_reg;",
+            f"    reg [{state_width - 1}:0] state;",
+            f"    reg [{state_width - 1}:0] next_state;",
+            f"    reg [{spec.width - 1}:0] accumulator;",
+            "",
+            "    always @* begin",
+            "        next_state = state;",
+            "        case (state)",
+            *case_lines,
+            "            default: next_state = 0;",
+            "        endcase",
+            "    end",
+            "",
+            "    always @(posedge clk) begin",
+            "        condition_reg <= condition_in;",
+            "        state <= next_state;",
+            "        accumulator <= (accumulator << 1) ^ condition_reg ^ state;",
+            "        data_out <= accumulator;",
+            "    end",
+            "endmodule",
+            "",
+        ]
+    )
+
+
+def _render_multiplier_chain(spec: DesignSpec) -> str:
+    if spec.stages < 1:
+        raise ValueError("multiplier_chain requires at least one stage")
+
+    product_width = 2 * spec.width
+    return "\n".join(
+        [
+            f"module {spec.design_id} (",
+            "    input  wire clk,",
+            f"    input  wire [{spec.width - 1}:0] a_in,",
+            f"    input  wire [{spec.width - 1}:0] b_in,",
+            f"    output reg  [{product_width - 1}:0] data_out",
+            ");",
+            "",
+            f"    reg [{spec.width - 1}:0] a_reg;",
+            f"    reg [{spec.width - 1}:0] b_reg;",
+            f"    reg [{product_width - 1}:0] stage [0:{spec.stages - 1}];",
+            "    integer stage_idx;",
+            "",
+            "    always @(posedge clk) begin",
+            "        a_reg <= a_in;",
+            "        b_reg <= b_in;",
+            "        stage[0] <= a_reg * b_reg;",
+            f"        for (stage_idx = 1; stage_idx < {spec.stages}; stage_idx = stage_idx + 1) begin",
+            f"            stage[stage_idx] <= stage[stage_idx - 1] + (a_reg * (stage_idx + {spec.width}'d1));",
+            "        end",
+            f"        data_out <= stage[{spec.stages - 1}];",
+            "    end",
+            "endmodule",
+            "",
+        ]
+    )
+
+
+def _render_fifo_buffer(spec: DesignSpec) -> str:
+    depth = spec.stages
+    if depth < 2:
+        raise ValueError("fifo_buffer requires depth of at least two")
+
+    ptr_width = max(1, (depth - 1).bit_length())
+    count_width = max(1, depth.bit_length())
+    return "\n".join(
+        [
+            f"module {spec.design_id} (",
+            "    input  wire clk,",
+            "    input  wire write_en,",
+            "    input  wire read_en,",
+            f"    input  wire [{spec.width - 1}:0] data_in,",
+            f"    output reg  [{spec.width - 1}:0] data_out,",
+            "    output wire full,",
+            "    output wire empty",
+            ");",
+            "",
+            f"    reg [{spec.width - 1}:0] mem [0:{depth - 1}];",
+            f"    reg [{ptr_width - 1}:0] write_ptr;",
+            f"    reg [{ptr_width - 1}:0] read_ptr;",
+            f"    reg [{count_width - 1}:0] count;",
+            f"    assign full = (count == {count_width}'d{depth});",
+            "    assign empty = (count == 0);",
+            "",
+            "    always @(posedge clk) begin",
+            "        if (write_en && !full) begin",
+            "            mem[write_ptr] <= data_in;",
+            "            write_ptr <= write_ptr + 1'b1;",
+            "        end",
+            "        if (read_en && !empty) begin",
+            "            data_out <= mem[read_ptr];",
+            "            read_ptr <= read_ptr + 1'b1;",
+            "        end",
+            "        case ({write_en && !full, read_en && !empty})",
+            "            2'b10: count <= count + 1'b1;",
+            "            2'b01: count <= count - 1'b1;",
+            "            default: count <= count;",
+            "        endcase",
+            "    end",
+            "endmodule",
+            "",
+        ]
+    )
+
+
+def _render_mux_fabric(spec: DesignSpec) -> str:
+    if spec.stages < 1:
+        raise ValueError("mux_fabric requires at least one stage")
+
+    input_count = 2**spec.stages
+    return "\n".join(
+        [
+            f"module {spec.design_id} (",
+            "    input  wire clk,",
+            f"    input  wire [{input_count * spec.width - 1}:0] data_in,",
+            f"    input  wire [{spec.stages - 1}:0] select_in,",
+            f"    output reg  [{spec.width - 1}:0] data_out",
+            ");",
+            "",
+            f"    reg [{spec.width - 1}:0] input_stage [0:{input_count - 1}];",
+            f"    reg [{spec.stages - 1}:0] select_reg;",
+            "    integer input_idx;",
+            "",
+            "    always @(posedge clk) begin",
+            f"        for (input_idx = 0; input_idx < {input_count}; input_idx = input_idx + 1) begin",
+            f"            input_stage[input_idx] <= data_in[input_idx*{spec.width} +: {spec.width}];",
+            "        end",
+            "        select_reg <= select_in;",
+            "        data_out <= input_stage[select_reg];",
+            "    end",
+            "endmodule",
+            "",
+        ]
+    )
+
+
+def _render_stream_pipeline(spec: DesignSpec) -> str:
+    if spec.stages < 1:
+        raise ValueError("stream_pipeline requires at least one stage")
+
+    ready_lines = [
+        f"    assign ready_stage[{spec.stages - 1}] = out_ready | ~valid_stage[{spec.stages - 1}];",
+    ]
+    if spec.stages > 1:
+        ready_lines.extend(
+            [
+                "    genvar ready_idx;",
+                "    generate",
+                f"        for (ready_idx = 0; ready_idx < {spec.stages - 1}; ready_idx = ready_idx + 1) begin : ready_chain",
+                "            assign ready_stage[ready_idx] = ~valid_stage[ready_idx] | ready_stage[ready_idx + 1];",
+                "        end",
+                "    endgenerate",
+            ]
+        )
+
+    return "\n".join(
+        [
+            f"module {spec.design_id} (",
+            "    input  wire clk,",
+            "    input  wire in_valid,",
+            "    input  wire out_ready,",
+            f"    input  wire [{spec.width - 1}:0] data_in,",
+            "    output wire in_ready,",
+            "    output wire out_valid,",
+            f"    output wire [{spec.width - 1}:0] data_out",
+            ");",
+            "",
+            f"    reg [{spec.width - 1}:0] data_stage [0:{spec.stages - 1}];",
+            f"    reg [{spec.stages - 1}:0] valid_stage;",
+            f"    wire [{spec.stages - 1}:0] ready_stage;",
+            "    integer stage_idx;",
+            "",
+            *ready_lines,
+            "    assign in_ready = ready_stage[0];",
+            f"    assign out_valid = valid_stage[{spec.stages - 1}];",
+            f"    assign data_out = data_stage[{spec.stages - 1}];",
+            "",
+            "    always @(posedge clk) begin",
+            "        if (ready_stage[0]) begin",
+            "            valid_stage[0] <= in_valid;",
+            "            data_stage[0] <= data_in;",
+            "        end",
+            f"        for (stage_idx = 1; stage_idx < {spec.stages}; stage_idx = stage_idx + 1) begin",
+            "            if (ready_stage[stage_idx]) begin",
+            "                valid_stage[stage_idx] <= valid_stage[stage_idx - 1];",
+            "                data_stage[stage_idx] <= data_stage[stage_idx - 1];",
+            "            end",
+            "        end",
+            "    end",
             "endmodule",
             "",
         ]

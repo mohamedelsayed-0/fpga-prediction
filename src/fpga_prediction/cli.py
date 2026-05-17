@@ -5,8 +5,15 @@ import json
 from pathlib import Path
 
 from fpga_prediction.audit import audit_dataset, audit_graph_samples
-from fpga_prediction.baseline import train_and_evaluate
-from fpga_prediction.corpus import default_design_specs, write_corpus
+from fpga_prediction.baseline import (
+    train_and_evaluate,
+    train_and_evaluate_cross_family,
+)
+from fpga_prediction.corpus import (
+    DEFAULT_SWEEP_FREQUENCIES_MHZ,
+    default_design_specs,
+    write_corpus,
+)
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
 from fpga_prediction.graph import write_graphs_from_corpus, write_vectorized_graphs
@@ -73,7 +80,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sweep_parser.add_argument("--output-root", required=True, type=Path)
     sweep_parser.add_argument("--output", required=True, type=Path)
-    sweep_parser.add_argument("--frequencies-mhz", required=True, nargs="+", type=float)
+    sweep_parser.add_argument(
+        "--frequencies-mhz",
+        nargs="+",
+        type=float,
+        default=list(DEFAULT_SWEEP_FREQUENCIES_MHZ),
+    )
     sweep_parser.add_argument("--failures", type=Path)
     sweep_parser.add_argument("--device", default="hx8k")
     sweep_parser.add_argument("--package", default="ct256")
@@ -84,6 +96,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     baseline_parser.add_argument("--dataset", required=True, type=Path)
     baseline_parser.add_argument("--graphs-dir", type=Path)
+
+    cross_family_parser = subparsers.add_parser(
+        "evaluate-cross-family",
+        help="Train on one RTL family and evaluate on another.",
+    )
+    cross_family_parser.add_argument("--dataset", required=True, type=Path)
+    cross_family_parser.add_argument("--train-family", required=True)
+    cross_family_parser.add_argument("--test-family", required=True)
+    cross_family_parser.add_argument("--graphs-dir", type=Path)
 
     graph_parser = subparsers.add_parser(
         "extract-graphs",
@@ -176,6 +197,19 @@ def main() -> None:
                 sort_keys=True,
             )
         )
+    elif args.command == "evaluate-cross-family":
+        print(
+            json.dumps(
+                train_and_evaluate_cross_family(
+                    args.dataset,
+                    train_family=args.train_family,
+                    test_family=args.test_family,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
     elif args.command == "extract-graphs":
         write_graphs_from_corpus(
             args.corpus_dir,
@@ -212,6 +246,8 @@ def main() -> None:
                 sort_keys=True,
             )
         )
+    else:
+        raise AssertionError(f"Unhandled command: {args.command}")
 
 
 if __name__ == "__main__":

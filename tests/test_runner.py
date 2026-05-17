@@ -29,7 +29,10 @@ class RunnerTests(unittest.TestCase):
             write_vivado_jobs(root / "corpus", part="xc7a35tcpg236-1")
 
             def fake_runner(command, *, cwd, check):
-                self.assertEqual(command, ["vivado", "-mode", "batch", "-source", "run_vivado.tcl"])
+                self.assertEqual(command[:3], ["vivado", "-mode", "batch"])
+                self.assertEqual(command[3], "-source")
+                self.assertEqual(Path(command[4]).name, "run_vivado.tcl")
+                self.assertTrue(Path(command[4]).is_absolute())
                 self.assertTrue(check)
                 reports_dir = Path(cwd) / "reports"
                 reports_dir.mkdir()

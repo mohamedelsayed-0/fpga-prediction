@@ -9,11 +9,18 @@ from fpga_prediction.baseline import (
     GRAPH_FEATURE_COLUMNS,
     attach_graph_features,
     evaluate_baseline,
+    evaluate_cross_family,
     load_feature_frame,
 )
 
 
-def make_row(design_id: str, target_clock_mhz: float, wns_ns: float) -> dict:
+def make_row(
+    design_id: str,
+    target_clock_mhz: float,
+    wns_ns: float,
+    *,
+    family: str | None = None,
+) -> dict:
     return {
         "design_id": design_id,
         "target_clock_mhz": target_clock_mhz,
@@ -26,6 +33,7 @@ def make_row(design_id: str, target_clock_mhz: float, wns_ns: float) -> dict:
             "ff_count": 20,
             "bram_count": 0,
         },
+        "metadata": {"design": {"family": family}} if family else {},
     }
 
 
@@ -41,6 +49,7 @@ class BaselineTests(unittest.TestCase):
             frame = load_feature_frame(dataset_path)
 
         self.assertEqual(list(frame["design_id"]), ["a"])
+        self.assertTrue(frame["family"].isna().all())
         self.assertEqual(frame.iloc[0]["lut_count"], 10)
         self.assertTrue(frame.iloc[0]["timing_met"])
 
@@ -67,6 +76,71 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(metrics["designs"], 3)
         self.assertIn("mae", metrics["regression"])
         self.assertIn("accuracy", metrics["classification"])
+
+    def test_evaluate_cross_family_trains_and_tests_on_distinct_families(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "family": family,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "timing_met": wns >= 0,
+                }
+                for family, design_id, lut, ff in [
+                    ("adder_tree", "a1", 10, 20),
+                    ("adder_tree", "a2", 12, 24),
+                    ("fir_filter", "f1", 30, 40),
+                    ("fir_filter", "f2", 32, 44),
+                ]
+                for freq, wns in [(100.0, 1.0), (200.0, -1.0)]
+            ]
+        )
+
+        metrics = evaluate_cross_family(
+            frame,
+            train_family="adder_tree",
+            test_family="fir_filter",
+        )
+
+        self.assertEqual(metrics["train_family"], "adder_tree")
+        self.assertEqual(metrics["test_family"], "fir_filter")
+        self.assertEqual(metrics["train_designs"], 2)
+        self.assertEqual(metrics["test_designs"], 2)
+        self.assertIn("mae", metrics["regression"])
+
+    def test_evaluate_cross_family_handles_single_class_training_family(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "family": family,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "timing_met": wns >= 0,
+                }
+                for family, design_id, lut, ff, rows in [
+                    ("adder_tree", "a1", 10, 20, [(100.0, 1.0), (125.0, 0.5)]),
+                    ("adder_tree", "a2", 12, 24, [(100.0, 1.2), (125.0, 0.4)]),
+                    ("fir_filter", "f1", 30, 40, [(100.0, 0.5), (200.0, -0.5)]),
+                ]
+                for freq, wns in rows
+            ]
+        )
+
+        metrics = evaluate_cross_family(
+            frame,
+            train_family="adder_tree",
+            test_family="fir_filter",
+        )
+
+        self.assertEqual(metrics["classification"]["roc_auc"], 0.5)
 
     def test_attach_graph_features_merges_graph_summaries(self) -> None:
         frame = pd.DataFrame(

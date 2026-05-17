@@ -25,7 +25,7 @@ def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, 
     utilization = report.get("utilization", {})
     metrics = UtilizationMetrics(
         lut_count=_used(utilization, "ICESTORM_LC"),
-        bram_count=_used(utilization, "ICESTORM_RAM"),
+        bram_count=_used_float(utilization, "ICESTORM_RAM"),
     )
 
     metadata = {
@@ -62,6 +62,12 @@ def _used(utilization: dict[str, Any], resource: str) -> int | None:
     if resource not in utilization:
         return None
     return int(utilization[resource]["used"])
+
+
+def _used_float(utilization: dict[str, Any], resource: str) -> float | None:
+    if resource not in utilization:
+        return None
+    return float(utilization[resource]["used"])
 
 
 def _extract_clock_critical_path(report: dict[str, Any]) -> dict[str, Any] | None:

@@ -34,7 +34,7 @@ def run_vivado_corpus(
         script_path = design_dir / "run_vivado.tcl"
 
         runner(
-            vivado_batch_command(script_path.name),
+            vivado_batch_command(script_path.resolve()),
             cwd=design_dir,
             check=True,
         )
@@ -73,6 +73,10 @@ def run_openflow_corpus(
     for line in (root / "manifest.jsonl").read_text(encoding="utf-8").splitlines():
         entry = json.loads(line)
         design_dir = root / Path(entry["rtl_path"]).parent
+        print(
+            f"[openflow] {entry['design_id']} @ {entry['target_clock_mhz']:.3f} MHz",
+            flush=True,
+        )
 
         try:
             with (design_dir / "yosys.log").open("w", encoding="utf-8") as yosys_log:
@@ -146,6 +150,7 @@ def run_openflow_sweep(
 
     for frequency in frequencies_mhz:
         corpus_dir = root / _frequency_dir_name(frequency)
+        print(f"[sweep] preparing {frequency:.3f} MHz in {corpus_dir}", flush=True)
         write_corpus(
             corpus_dir,
             selected_specs,
