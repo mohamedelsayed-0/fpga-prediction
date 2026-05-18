@@ -16,6 +16,18 @@ BASE_NODE_FEATURE_NAMES = [
     "has_carry",
 ]
 EDGE_FEATURE_NAMES = ["width", "manhattan_distance"]
+GRAPH_SUMMARY_FEATURE_NAMES = [
+    "node_count",
+    "edge_count",
+    "mean_fanin",
+    "mean_fanout",
+    "ff_nodes",
+    "carry_nodes",
+    "mean_edge_distance",
+    "max_edge_distance",
+    "placement_span_x",
+    "placement_span_y",
+]
 
 
 def build_cell_graph(
@@ -194,10 +206,18 @@ def vectorize_graph(graph: dict[str, Any], schema: dict[str, list[str]]) -> dict
     return {
         "design_id": graph["design_id"],
         "node_ids": [node["id"] for node in graph["nodes"]],
+        "node_feature_names": schema["node_feature_names"],
         "node_features": node_features,
         "edge_index": [edge_sources, edge_targets],
+        "edge_feature_names": schema["edge_feature_names"],
         "edge_features": edge_features,
     }
+
+
+def summarize_graph(graph: dict[str, Any]) -> dict[str, float]:
+    if "node_features" in graph:
+        return _summarize_vectorized_graph(graph)
+    return _summarize_raw_graph(graph)
 
 
 def write_vectorized_graphs(
@@ -230,6 +250,101 @@ def write_vectorized_graphs(
         )
 
     return schema, written_paths
+
+
+def _summarize_raw_graph(graph: dict[str, Any]) -> dict[str, float]:
+    nodes = graph.get("nodes", [])
+    edges = graph.get("edges", [])
+    return _summary_payload(
+        node_count=len(nodes),
+        edge_count=len(edges),
+        fanin=[float(node.get("fanin", 0.0)) for node in nodes],
+        fanout=[float(node.get("fanout", 0.0)) for node in nodes],
+        ff_nodes=sum(float(bool(node.get("is_ff", 0.0))) for node in nodes),
+        carry_nodes=sum(float(bool(node.get("has_carry", 0.0))) for node in nodes),
+        distances=[float(edge.get("manhattan_distance", 0.0)) for edge in edges],
+        x_coords=[float(node.get("bel_x", 0.0)) for node in nodes],
+        y_coords=[float(node.get("bel_y", 0.0)) for node in nodes],
+    )
+
+
+def _summarize_vectorized_graph(graph: dict[str, Any]) -> dict[str, float]:
+    node_features = graph.get("node_features", [])
+    edge_features = graph.get("edge_features", [])
+    node_names = graph.get("node_feature_names")
+    edge_names = graph.get("edge_feature_names")
+    return _summary_payload(
+        node_count=len(node_features),
+        edge_count=len(edge_features),
+        fanin=[_named_feature(features, node_names, "fanin", 0) for features in node_features],
+        fanout=[
+            _named_feature(features, node_names, "fanout", 1)
+            for features in node_features
+        ],
+        ff_nodes=sum(
+            _named_feature(features, node_names, "is_ff", 6)
+            for features in node_features
+        ),
+        carry_nodes=sum(
+            _named_feature(features, node_names, "has_carry", 7)
+            for features in node_features
+        ),
+        distances=[
+            _named_feature(features, edge_names, "manhattan_distance", 1)
+            for features in edge_features
+        ],
+        x_coords=[
+            _named_feature(features, node_names, "bel_x", 4)
+            for features in node_features
+        ],
+        y_coords=[
+            _named_feature(features, node_names, "bel_y", 5)
+            for features in node_features
+        ],
+    )
+
+
+def _summary_payload(
+    *,
+    node_count: int,
+    edge_count: int,
+    fanin: list[float],
+    fanout: list[float],
+    ff_nodes: float,
+    carry_nodes: float,
+    distances: list[float],
+    x_coords: list[float],
+    y_coords: list[float],
+) -> dict[str, float]:
+    return {
+        "node_count": float(node_count),
+        "edge_count": float(edge_count),
+        "mean_fanin": sum(fanin) / node_count if node_count else 0.0,
+        "mean_fanout": sum(fanout) / node_count if node_count else 0.0,
+        "ff_nodes": float(ff_nodes),
+        "carry_nodes": float(carry_nodes),
+        "mean_edge_distance": sum(distances) / edge_count if edge_count else 0.0,
+        "max_edge_distance": max(distances, default=0.0),
+        "placement_span_x": max(x_coords) - min(x_coords) if x_coords else 0.0,
+        "placement_span_y": max(y_coords) - min(y_coords) if y_coords else 0.0,
+    }
+
+
+def _feature(features: list[Any], index: int) -> float:
+    if index >= len(features):
+        return 0.0
+    return float(features[index])
+
+
+def _named_feature(
+    features: list[Any],
+    feature_names: list[str] | None,
+    feature_name: str,
+    fallback_index: int,
+) -> float:
+    if feature_names and feature_name in feature_names:
+        return _feature(features, feature_names.index(feature_name))
+    return _feature(features, fallback_index)
 
 
 def _sample_id_for_row(row: dict[str, Any]) -> str:

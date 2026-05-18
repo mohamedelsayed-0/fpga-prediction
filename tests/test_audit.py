@@ -3,7 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fpga_prediction.audit import audit_dataset, audit_graph_samples
+from fpga_prediction.audit import (
+    audit_dataset,
+    audit_graph_samples,
+    audit_graph_summary_features,
+)
 
 
 class AuditTests(unittest.TestCase):
@@ -159,3 +163,50 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(audit["route_seed_rows"], {"1": 1, "2": 1})
         self.assertEqual(audit["seed_variation"]["groups_with_multiple_seeds"], 1)
         self.assertEqual(audit["seed_variation"]["max_wns_range_ns"], 0.0)
+
+    def test_audit_graph_summary_features_reports_nonzero_coverage(self) -> None:
+        row = {
+            "design_id": "a",
+            "family": "demo",
+            "split": "train",
+            "target_clock_mhz": 100.0,
+            "graph_path": "a.json",
+            "split_strategy": "grouped-design",
+            "graph_stage": "routed",
+            "labels": {"critical_path_cells": [], "critical_path_unmapped_cells": []},
+            "graph_summary_features": {
+                "node_count": 2,
+                "edge_count": 1,
+                "mean_fanin": 0.5,
+                "mean_fanout": 0.5,
+                "ff_nodes": 1,
+                "carry_nodes": 1,
+                "mean_edge_distance": 3,
+                "max_edge_distance": 3,
+                "placement_span_x": 2,
+                "placement_span_y": 4,
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            path = root / "samples.jsonl"
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            (root / "a.json").write_text(
+                json.dumps(
+                    {
+                        "node_feature_names": ["fanin"],
+                        "node_features": [[0]],
+                        "edge_feature_names": ["width"],
+                        "edge_features": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            audit = audit_graph_summary_features(path)
+
+        self.assertEqual(audit["graph_stage"], "routed")
+        self.assertEqual(audit["summary_schema"]["embedded_name_rows"], 1)
+        self.assertEqual(audit["features"]["placement_span_x"]["nonzero_rows"], 1)
+        self.assertEqual(audit["split_means"]["train"]["ff_nodes"], 1)

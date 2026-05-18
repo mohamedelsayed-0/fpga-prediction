@@ -76,6 +76,7 @@ class SampleManifestTests(unittest.TestCase):
         self.assertEqual(samples[0]["labels"]["critical_path_cells"], ["a", "b"])
         self.assertEqual(samples[0]["labels"]["critical_path_unmapped_cells"], [])
         self.assertIsNone(samples[0]["labels"]["critical_path_delay_ns"])
+        self.assertEqual(samples[0]["graph_summary_features"]["node_count"], 0.0)
 
     def test_write_graph_sample_manifest_keeps_route_seed_in_sample_id(self) -> None:
         rows = [

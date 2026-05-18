@@ -4,7 +4,11 @@ import argparse
 import json
 from pathlib import Path
 
-from fpga_prediction.audit import audit_dataset, audit_graph_samples
+from fpga_prediction.audit import (
+    audit_dataset,
+    audit_graph_samples,
+    audit_graph_summary_features,
+)
 from fpga_prediction.baseline import (
     train_and_evaluate,
     train_and_evaluate_cross_family,
@@ -29,6 +33,7 @@ from fpga_prediction.graph import (
 )
 from fpga_prediction.gnn import (
     train_and_evaluate_gnn,
+    train_and_evaluate_gnn_ablation,
     train_and_evaluate_gnn_cross_frequency,
 )
 from fpga_prediction.ingest import build_run_record
@@ -262,6 +267,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sample_audit_parser.add_argument("--samples", required=True, type=Path)
 
+    feature_audit_parser = subparsers.add_parser(
+        "audit-sample-features",
+        help="Summarize graph-summary feature availability across prepared samples.",
+    )
+    feature_audit_parser.add_argument("--samples", required=True, type=Path)
+
     gnn_parser = subparsers.add_parser(
         "train-gnn",
         help="Train a first graph timing model from prepared graph samples.",
@@ -273,8 +284,36 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_parser.add_argument("--learning-rate", type=float, default=1e-3)
     gnn_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
     gnn_parser.add_argument("--regression-target", choices=["wns", "delay"], default="wns")
+    gnn_parser.add_argument(
+        "--model-variant",
+        choices=["gnn", "summary-only", "hybrid"],
+        default="gnn",
+    )
     gnn_parser.add_argument("--patience", type=int)
     gnn_parser.add_argument("--seed", type=int, default=0)
+
+    gnn_ablation_parser = subparsers.add_parser(
+        "evaluate-gnn-ablation",
+        help="Compare the graph, summary-only, and hybrid GNN readout variants.",
+    )
+    gnn_ablation_parser.add_argument("--samples", required=True, type=Path)
+    gnn_ablation_parser.add_argument(
+        "--variants",
+        nargs="+",
+        choices=["gnn", "summary-only", "hybrid"],
+    )
+    gnn_ablation_parser.add_argument("--epochs", type=int, default=20)
+    gnn_ablation_parser.add_argument("--hidden-dim", type=int, default=32)
+    gnn_ablation_parser.add_argument("--message-passing-steps", type=int, default=2)
+    gnn_ablation_parser.add_argument("--learning-rate", type=float, default=1e-3)
+    gnn_ablation_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
+    gnn_ablation_parser.add_argument(
+        "--regression-target",
+        choices=["wns", "delay"],
+        default="wns",
+    )
+    gnn_ablation_parser.add_argument("--patience", type=int)
+    gnn_ablation_parser.add_argument("--seed", type=int, default=0)
 
     gnn_cross_frequency_parser = subparsers.add_parser(
         "evaluate-gnn-cross-frequency",
@@ -310,6 +349,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--regression-target",
         choices=["wns", "delay"],
         default="wns",
+    )
+    gnn_cross_frequency_parser.add_argument(
+        "--model-variant",
+        choices=["gnn", "summary-only", "hybrid"],
+        default="gnn",
     )
     gnn_cross_frequency_parser.add_argument("--patience", type=int)
     gnn_cross_frequency_parser.add_argument("--seed", type=int, default=0)
@@ -502,11 +546,39 @@ def main() -> None:
                 sort_keys=True,
             )
         )
+    elif args.command == "audit-sample-features":
+        print(
+            json.dumps(
+                audit_graph_summary_features(args.samples),
+                indent=2,
+                sort_keys=True,
+            )
+        )
     elif args.command == "train-gnn":
         print(
             json.dumps(
                 train_and_evaluate_gnn(
                     args.samples,
+                    hidden_dim=args.hidden_dim,
+                    message_passing_steps=args.message_passing_steps,
+                    epochs=args.epochs,
+                    learning_rate=args.learning_rate,
+                    critical_path_loss_weight=args.critical_path_loss_weight,
+                    regression_target=args.regression_target,
+                    model_variant=args.model_variant,
+                    patience=args.patience,
+                    seed=args.seed,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-gnn-ablation":
+        print(
+            json.dumps(
+                train_and_evaluate_gnn_ablation(
+                    args.samples,
+                    variants=args.variants,
                     hidden_dim=args.hidden_dim,
                     message_passing_steps=args.message_passing_steps,
                     epochs=args.epochs,
@@ -533,6 +605,7 @@ def main() -> None:
                     learning_rate=args.learning_rate,
                     critical_path_loss_weight=args.critical_path_loss_weight,
                     regression_target=args.regression_target,
+                    model_variant=args.model_variant,
                     patience=args.patience,
                     seed=args.seed,
                 ),

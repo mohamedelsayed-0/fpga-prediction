@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .dataset import read_jsonl
+from .graph import summarize_graph
 
 
 def write_graph_sample_manifest(
@@ -43,7 +44,8 @@ def write_graph_sample_manifest(
                 raise ValueError(f"Missing timing labels for design '{design_id}'.")
 
             relative_graph_path = os.path.relpath(graph_path, output.parent)
-            graph_node_ids = _graph_node_ids(graph_path)
+            graph = json.loads(graph_path.read_text(encoding="utf-8"))
+            graph_node_ids = _graph_node_ids(graph)
             critical_path_cells = row.get("metadata", {}).get("critical_path", {}).get(
                 "cells", []
             )
@@ -88,6 +90,7 @@ def write_graph_sample_manifest(
                     "bram_count": row["utilization"]["bram_count"],
                     "dsp_count": row["utilization"]["dsp_count"],
                 },
+                "graph_summary_features": summarize_graph(graph),
             }
             handle.write(json.dumps(sample, sort_keys=True))
             handle.write("\n")
@@ -225,8 +228,7 @@ def _sample_id(
     return sample_id
 
 
-def _graph_node_ids(path: Path) -> set[str]:
-    graph = json.loads(path.read_text(encoding="utf-8"))
+def _graph_node_ids(graph: dict[str, Any]) -> set[str]:
     if "node_ids" in graph:
         return set(graph["node_ids"])
     return {node["id"] for node in graph.get("nodes", [])}

@@ -8,6 +8,7 @@ from fpga_prediction.gnn import (
     _fit_training_stats,
     load_graph_samples,
     train_and_evaluate_gnn,
+    train_and_evaluate_gnn_ablation,
     train_and_evaluate_gnn_cross_frequency,
 )
 
@@ -77,6 +78,7 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(len(loaded), 4)
         self.assertEqual(loaded[0].critical_path_mask.tolist(), [0.0, 0.0])
         self.assertEqual(loaded[0].target_clock_mhz, 100.0)
+        self.assertEqual(len(loaded[0].graph_summary_features), 10)
         self.assertEqual(metrics["rows"], 4)
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
@@ -152,6 +154,46 @@ class GnnTests(unittest.TestCase):
 
         self.assertEqual(metrics["train"]["rows"], 1)
         self.assertEqual(metrics["test"]["rows"], 1)
+
+    def test_train_and_evaluate_gnn_ablation_runs_requested_variants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(
+                        {
+                            "design_id": design_id,
+                            "node_features": [[1, 0, 0, 0, 0, 0, 1, 0]],
+                            "edge_index": [[], []],
+                            "edge_features": [],
+                            "node_ids": ["n0"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            rows = [
+                _sample_row("a", "train", 100.0, 1.0),
+                _sample_row("b", "val", 100.0, 0.5),
+                _sample_row("c", "test", 200.0, -0.5),
+            ]
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            metrics = train_and_evaluate_gnn_ablation(
+                manifest_path,
+                variants=["summary-only", "hybrid"],
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+            )
+
+        self.assertEqual(set(metrics["variants"]), {"summary-only", "hybrid"})
+        self.assertEqual(metrics["variants"]["hybrid"]["model_variant"], "hybrid")
 
 
 def _sample_row(design_id: str, split: str, target_clock_mhz: float, wns_ns: float) -> dict:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fpga_prediction.graph import (
     build_cell_graph,
+    summarize_graph,
     vectorize_graph,
     write_graphs_from_corpus,
     write_graphs_from_runs,
@@ -214,6 +215,59 @@ class GraphTests(unittest.TestCase):
             self.assertEqual(schema["cell_types"], ["SB_DFF"])
             self.assertEqual(len(written), 1)
             self.assertTrue((root / "schema.json").exists())
+
+    def test_summarize_graph_matches_raw_and_vectorized_inputs(self) -> None:
+        graph = {
+            "design_id": "demo",
+            "nodes": [
+                {
+                    "id": "a",
+                    "cell_type": "ICESTORM_LC",
+                    "fanin": 0,
+                    "fanout": 1,
+                    "input_ports": 1,
+                    "output_ports": 1,
+                    "bel_x": 2,
+                    "bel_y": 3,
+                    "is_ff": 1,
+                    "has_carry": 0,
+                },
+                {
+                    "id": "b",
+                    "cell_type": "ICESTORM_LC",
+                    "fanin": 1,
+                    "fanout": 0,
+                    "input_ports": 1,
+                    "output_ports": 1,
+                    "bel_x": 7,
+                    "bel_y": 9,
+                    "is_ff": 0,
+                    "has_carry": 1,
+                },
+            ],
+            "edges": [
+                {
+                    "source": "a",
+                    "target": "b",
+                    "width": 1,
+                    "manhattan_distance": 11,
+                }
+            ],
+        }
+        schema = {
+            "cell_types": ["ICESTORM_LC"],
+            "node_feature_names": [],
+            "edge_feature_names": [],
+        }
+
+        raw_summary = summarize_graph(graph)
+        vectorized_summary = summarize_graph(vectorize_graph(graph, schema))
+
+        self.assertEqual(raw_summary, vectorized_summary)
+        self.assertEqual(raw_summary["ff_nodes"], 1.0)
+        self.assertEqual(raw_summary["carry_nodes"], 1.0)
+        self.assertEqual(raw_summary["placement_span_x"], 5.0)
+        self.assertEqual(raw_summary["max_edge_distance"], 11.0)
 
     def test_build_cell_graph_extracts_routed_placement_features(self) -> None:
         netlist = json.dumps(

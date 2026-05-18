@@ -6,6 +6,7 @@ from statistics import mean
 from typing import Any
 
 from .dataset import read_jsonl
+from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph
 
 
 def audit_dataset(
@@ -166,8 +167,65 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
         "ready_for_training": not issues,
     }
 
+
+def audit_graph_summary_features(sample_manifest_path: str | Path) -> dict[str, Any]:
+    manifest_path = Path(sample_manifest_path)
+    rows = read_jsonl(manifest_path)
+    graphs = [_graph_for_row(row, manifest_path=manifest_path) for row in rows]
+    summaries = [
+        _graph_summary_features(row, graph=graph)
+        for row, graph in zip(rows, graphs, strict=True)
+    ]
+    split_summaries: dict[str, list[dict[str, float]]] = defaultdict(list)
+    for row, summary in zip(rows, summaries, strict=True):
+        split_summaries[row["split"]].append(summary)
+
+    return {
+        "rows": len(rows),
+        "split_strategy": _single_or_mixed(row.get("split_strategy", "legacy") for row in rows),
+        "graph_stage": _single_or_mixed(row.get("graph_stage", "legacy") for row in rows),
+        "summary_schema": {
+            "embedded_name_rows": sum("node_feature_names" in graph for graph in graphs),
+            "legacy_positional_rows": sum("node_feature_names" not in graph for graph in graphs),
+        },
+        "features": {
+            feature: {
+                "nonzero_rows": sum(summary[feature] != 0 for summary in summaries),
+                "unique_values": len({summary[feature] for summary in summaries}),
+                "mean": mean(summary[feature] for summary in summaries) if summaries else None,
+            }
+            for feature in GRAPH_SUMMARY_FEATURE_NAMES
+        },
+        "split_means": {
+            split: {
+                feature: mean(summary[feature] for summary in split_rows)
+                for feature in GRAPH_SUMMARY_FEATURE_NAMES
+            }
+            for split, split_rows in sorted(split_summaries.items())
+        },
+    }
+
 def _route_seed(row: dict[str, Any]) -> int | None:
     return row.get("metadata", {}).get("route_seed")
+
+
+def _graph_summary_features(
+    row: dict[str, Any],
+    *,
+    graph: dict[str, Any],
+) -> dict[str, float]:
+    if "graph_summary_features" in row:
+        return {
+            feature: float(row["graph_summary_features"].get(feature, 0.0))
+            for feature in GRAPH_SUMMARY_FEATURE_NAMES
+        }
+    return summarize_graph(graph)
+
+
+def _graph_for_row(row: dict[str, Any], *, manifest_path: Path) -> dict[str, Any]:
+    import json
+
+    return json.loads((manifest_path.parent / row["graph_path"]).read_text(encoding="utf-8"))
 
 
 def _single_or_mixed(values: Any) -> Any:

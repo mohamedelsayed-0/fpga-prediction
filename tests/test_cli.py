@@ -141,6 +141,37 @@ class CliTests(unittest.TestCase):
 
         evaluate.assert_called_once_with(Path("samples.jsonl"), graph_dir=Path("graphs"))
 
+    def test_evaluate_gnn_ablation_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "evaluate-gnn-ablation",
+                "--samples",
+                "samples.jsonl",
+                "--variants",
+                "summary-only",
+                "hybrid",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_gnn_ablation",
+            return_value={},
+        ) as evaluate:
+            main()
+
+        evaluate.assert_called_once_with(
+            Path("samples.jsonl"),
+            variants=["summary-only", "hybrid"],
+            hidden_dim=32,
+            message_passing_steps=2,
+            epochs=20,
+            learning_rate=1e-3,
+            critical_path_loss_weight=0.1,
+            regression_target="wns",
+            patience=None,
+            seed=0,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
