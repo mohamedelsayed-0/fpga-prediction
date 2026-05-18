@@ -89,6 +89,39 @@ class CliTests(unittest.TestCase):
             graph_path = Path(tmpdir) / "graphs" / "demo.json"
             self.assertTrue(graph_path.exists())
 
+    def test_extract_sample_graphs_command_writes_sample_graph_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dataset_path = root / "runs.jsonl"
+            dataset_path.write_text(
+                '{"design_id":"demo","target_clock_mhz":100.0,"metadata":{"route_seed":7}}\n',
+                encoding="utf-8",
+            )
+            design_dir = root / "sweep" / "seed_7" / "100mhz" / "demo"
+            design_dir.mkdir(parents=True)
+            (design_dir / "routed.json").write_text(
+                '{"modules":{"top":{"cells":{}}}}',
+                encoding="utf-8",
+            )
+
+            with patch(
+                "sys.argv",
+                [
+                    "fpga-prediction",
+                    "extract-sample-graphs",
+                    "--dataset",
+                    str(dataset_path),
+                    "--sweep-roots",
+                    str(root / "sweep"),
+                    "--output-dir",
+                    str(root / "graphs"),
+                ],
+            ):
+                main()
+            graph_exists = (root / "graphs" / "demo@100p0mhz@seed7.json").exists()
+
+        self.assertTrue(graph_exists)
+
 
 if __name__ == "__main__":
     unittest.main()

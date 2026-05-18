@@ -74,6 +74,11 @@ def run_openflow_corpus(
 
     for line in (root / "manifest.jsonl").read_text(encoding="utf-8").splitlines():
         entry = json.loads(line)
+        if "target_clock_mhz" not in entry:
+            raise ValueError(
+                f"Manifest entry for design '{entry.get('design_id', '<unknown>')}' "
+                "is missing target_clock_mhz."
+            )
         design_dir = root / Path(entry["rtl_path"]).parent
         run_key = _run_key(
             entry["design_id"],

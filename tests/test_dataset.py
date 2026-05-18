@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fpga_prediction.dataset import append_jsonl, write_jsonl
+from fpga_prediction.dataset import append_jsonl, read_jsonl, write_jsonl
 from fpga_prediction.models import FpgaRunRecord, TimingMetrics, UtilizationMetrics
 
 
@@ -44,6 +44,15 @@ class DatasetTests(unittest.TestCase):
             lines = output_path.read_text(encoding="utf-8").splitlines()
 
         self.assertEqual(len(lines), 2)
+
+    def test_read_jsonl_skips_blank_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_path = Path(tmpdir) / "runs.jsonl"
+            output_path.write_text('{"design_id":"a"}\n\n{"design_id":"b"}\n', encoding="utf-8")
+
+            rows = read_jsonl(output_path)
+
+        self.assertEqual([row["design_id"] for row in rows], ["a", "b"])
 
 
 if __name__ == "__main__":

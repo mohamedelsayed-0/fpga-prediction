@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import mean
@@ -9,25 +10,30 @@ from typing import Any
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
+from torch_geometric.nn import GINEConv, global_mean_pool
 
 
 @dataclass(frozen=True)
 class GraphSample:
     design_id: str
     split: str
+    target_clock_mhz: float
     node_features: Tensor
     edge_index: Tensor
+    edge_features: Tensor
     global_features: Tensor
     wns_ns: Tensor
+    critical_path_delay_ns: Tensor
     timing_met: Tensor
+    critical_path_mask: Tensor
 
 
 @dataclass(frozen=True)
 class TrainingStats:
     global_mean: Tensor
     global_std: Tensor
-    wns_mean: Tensor
-    wns_std: Tensor
+    target_mean: Tensor
+    target_std: Tensor
 
 
 class GraphTimingNet(nn.Module):
@@ -35,36 +41,57 @@ class GraphTimingNet(nn.Module):
         self,
         *,
         node_feature_count: int,
+        edge_feature_count: int,
         global_feature_count: int,
         hidden_dim: int = 32,
         message_passing_steps: int = 2,
     ) -> None:
         super().__init__()
         self.node_encoder = nn.Linear(node_feature_count, hidden_dim)
-        self.self_layers = nn.ModuleList(
-            nn.Linear(hidden_dim, hidden_dim) for _ in range(message_passing_steps)
-        )
-        self.neighbor_layers = nn.ModuleList(
-            nn.Linear(hidden_dim, hidden_dim) for _ in range(message_passing_steps)
+        self.convs = nn.ModuleList(
+            GINEConv(
+                nn=nn.Sequential(
+                    nn.Linear(hidden_dim, hidden_dim),
+                    nn.ReLU(),
+                    nn.Linear(hidden_dim, hidden_dim),
+                ),
+                edge_dim=edge_feature_count,
+            )
+            for _ in range(message_passing_steps)
         )
         readout_dim = hidden_dim + global_feature_count
         self.wns_head = nn.Linear(readout_dim, 1)
         self.timing_head = nn.Linear(readout_dim, 1)
+        self.critical_path_head = nn.Linear(hidden_dim, 1)
 
     def forward(
         self,
         node_features: Tensor,
         edge_index: Tensor,
+        edge_features: Tensor,
         global_features: Tensor,
-    ) -> tuple[Tensor, Tensor]:
+        batch: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
         hidden = F.relu(self.node_encoder(node_features))
-        for self_layer, neighbor_layer in zip(self.self_layers, self.neighbor_layers):
-            neighbors = _mean_neighbor_features(hidden, edge_index)
-            hidden = F.relu(self_layer(hidden) + neighbor_layer(neighbors))
+        for conv in self.convs:
+            hidden = F.relu(conv(hidden, edge_index, edge_features))
 
-        graph_embedding = hidden.mean(dim=0)
-        readout = torch.cat([graph_embedding, global_features], dim=0)
-        return self.wns_head(readout).squeeze(-1), self.timing_head(readout).squeeze(-1)
+        if batch is None:
+            batch = torch.zeros(
+                hidden.shape[0],
+                dtype=torch.long,
+                device=hidden.device,
+            )
+        graph_embedding = global_mean_pool(hidden, batch)
+        if global_features.ndim == 1:
+            global_features = global_features.unsqueeze(0)
+        readout = torch.cat([graph_embedding, global_features], dim=-1)
+        wns_pred = self.wns_head(readout).squeeze(-1)
+        timing_logit = self.timing_head(readout).squeeze(-1)
+        critical_path_logits = self.critical_path_head(hidden).squeeze(-1)
+        if wns_pred.numel() == 1:
+            return wns_pred.squeeze(0), timing_logit.squeeze(0), critical_path_logits
+        return wns_pred, timing_logit, critical_path_logits
 
 
 def load_graph_samples(sample_manifest_path: str | Path) -> list[GraphSample]:
@@ -77,22 +104,40 @@ def load_graph_samples(sample_manifest_path: str | Path) -> list[GraphSample]:
         graph = json.loads(
             (manifest_path.parent / row["graph_path"]).read_text(encoding="utf-8")
         )
+        node_ids = graph["node_ids"]
+        critical_path_cells = set(row["labels"].get("critical_path_cells", []))
         edge_index = torch.tensor(graph["edge_index"], dtype=torch.long)
         if edge_index.numel() == 0:
             edge_index = torch.empty((2, 0), dtype=torch.long)
+        edge_features = torch.tensor(graph["edge_features"], dtype=torch.float32)
+        if edge_features.numel() == 0:
+            edge_features = torch.empty(
+                (0, _edge_feature_count(graph)),
+                dtype=torch.float32,
+            )
         samples.append(
             GraphSample(
                 design_id=row["design_id"],
                 split=row["split"],
+                target_clock_mhz=float(row["target_clock_mhz"]),
                 node_features=torch.tensor(graph["node_features"], dtype=torch.float32),
                 edge_index=edge_index,
+                edge_features=edge_features,
                 global_features=torch.tensor(
                     _global_features(row),
                     dtype=torch.float32,
                 ),
                 wns_ns=torch.tensor(row["labels"]["wns_ns"], dtype=torch.float32),
+                critical_path_delay_ns=torch.tensor(
+                    _critical_path_delay(row),
+                    dtype=torch.float32,
+                ),
                 timing_met=torch.tensor(
                     float(row["labels"]["timing_met"]),
+                    dtype=torch.float32,
+                ),
+                critical_path_mask=torch.tensor(
+                    [float(node_id in critical_path_cells) for node_id in node_ids],
                     dtype=torch.float32,
                 ),
             )
@@ -107,6 +152,9 @@ def train_and_evaluate_gnn(
     message_passing_steps: int = 2,
     epochs: int = 20,
     learning_rate: float = 1e-3,
+    critical_path_loss_weight: float = 0.1,
+    regression_target: str = "wns",
+    patience: int | None = None,
     seed: int = 0,
 ) -> dict[str, Any]:
     torch.manual_seed(seed)
@@ -120,32 +168,23 @@ def train_and_evaluate_gnn(
     }
     if not split_samples["train"]:
         raise ValueError("Need at least one training sample.")
-    stats = _fit_training_stats(split_samples["train"])
+    _validate_regression_target(regression_target)
+    stats = _fit_training_stats(split_samples["train"], regression_target=regression_target)
+    critical_path_pos_weight = _critical_path_pos_weight(split_samples["train"])
 
-    model = GraphTimingNet(
-        node_feature_count=samples[0].node_features.shape[1],
-        global_feature_count=samples[0].global_features.shape[0],
+    model, training_summary = _train_model(
+        split_samples["train"],
+        validation_samples=split_samples["val"],
+        stats=stats,
         hidden_dim=hidden_dim,
         message_passing_steps=message_passing_steps,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        critical_path_loss_weight=critical_path_loss_weight,
+        critical_path_pos_weight=critical_path_pos_weight,
+        regression_target=regression_target,
+        patience=patience,
     )
-    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
-
-    for _ in range(epochs):
-        model.train()
-        for sample in split_samples["train"]:
-            optimizer.zero_grad()
-            wns_pred, timing_logit = model(
-                sample.node_features,
-                sample.edge_index,
-                _normalize_global_features(sample.global_features, stats),
-            )
-            normalized_wns = _normalize_wns(sample.wns_ns, stats)
-            loss = F.mse_loss(
-                wns_pred,
-                normalized_wns,
-            ) + F.binary_cross_entropy_with_logits(timing_logit, sample.timing_met)
-            loss.backward()
-            optimizer.step()
 
     return {
         "rows": len(samples),
@@ -153,24 +192,171 @@ def train_and_evaluate_gnn(
         "epochs": epochs,
         "hidden_dim": hidden_dim,
         "message_passing_steps": message_passing_steps,
+        "critical_path_loss_weight": critical_path_loss_weight,
+        "regression_target": regression_target,
+        **training_summary,
         "splits": {
-            split: _evaluate_split(model, rows, stats=stats)
+            split: _evaluate_split(
+                model,
+                rows,
+                stats=stats,
+                regression_target=regression_target,
+            )
             for split, rows in split_samples.items()
         },
     }
 
 
-def _mean_neighbor_features(hidden: Tensor, edge_index: Tensor) -> Tensor:
-    if edge_index.numel() == 0:
-        return torch.zeros_like(hidden)
+def train_and_evaluate_gnn_cross_frequency(
+    sample_manifest_path: str | Path,
+    *,
+    train_frequencies_mhz: list[float],
+    test_frequencies_mhz: list[float],
+    hidden_dim: int = 32,
+    message_passing_steps: int = 2,
+    epochs: int = 20,
+    learning_rate: float = 1e-3,
+    critical_path_loss_weight: float = 0.1,
+    regression_target: str = "wns",
+    patience: int | None = None,
+    seed: int = 0,
+) -> dict[str, Any]:
+    torch.manual_seed(seed)
+    samples = load_graph_samples(sample_manifest_path)
+    train_samples = [
+        sample for sample in samples if sample.target_clock_mhz in train_frequencies_mhz
+    ]
+    test_samples = [
+        sample for sample in samples if sample.target_clock_mhz in test_frequencies_mhz
+    ]
+    if not train_samples:
+        raise ValueError("Need at least one training sample.")
+    if not test_samples:
+        raise ValueError("Need at least one test sample.")
 
-    sources, targets = edge_index
-    aggregate = torch.zeros_like(hidden)
-    aggregate.index_add_(0, targets, hidden[sources])
+    _validate_regression_target(regression_target)
+    stats = _fit_training_stats(train_samples, regression_target=regression_target)
+    critical_path_pos_weight = _critical_path_pos_weight(train_samples)
+    model, training_summary = _train_model(
+        train_samples,
+        validation_samples=[],
+        stats=stats,
+        hidden_dim=hidden_dim,
+        message_passing_steps=message_passing_steps,
+        epochs=epochs,
+        learning_rate=learning_rate,
+        critical_path_loss_weight=critical_path_loss_weight,
+        critical_path_pos_weight=critical_path_pos_weight,
+        regression_target=regression_target,
+        patience=patience,
+    )
+    return {
+        "rows": len(samples),
+        "designs": len({sample.design_id for sample in samples}),
+        "train_frequencies_mhz": sorted(float(freq) for freq in train_frequencies_mhz),
+        "test_frequencies_mhz": sorted(float(freq) for freq in test_frequencies_mhz),
+        "hidden_dim": hidden_dim,
+        "message_passing_steps": message_passing_steps,
+        "critical_path_loss_weight": critical_path_loss_weight,
+        "regression_target": regression_target,
+        **training_summary,
+        "train": _evaluate_split(
+            model,
+            train_samples,
+            stats=stats,
+            regression_target=regression_target,
+        ),
+        "test": _evaluate_split(
+            model,
+            test_samples,
+            stats=stats,
+            regression_target=regression_target,
+        ),
+    }
 
-    degree = torch.zeros(hidden.shape[0], dtype=hidden.dtype, device=hidden.device)
-    degree.index_add_(0, targets, torch.ones_like(targets, dtype=hidden.dtype))
-    return aggregate / degree.clamp_min(1).unsqueeze(-1)
+
+def _train_model(
+    training_samples: list[GraphSample],
+    *,
+    validation_samples: list[GraphSample],
+    stats: TrainingStats,
+    hidden_dim: int,
+    message_passing_steps: int,
+    epochs: int,
+    learning_rate: float,
+    critical_path_loss_weight: float,
+    critical_path_pos_weight: Tensor,
+    regression_target: str,
+    patience: int | None,
+) -> tuple[GraphTimingNet, dict[str, int | None]]:
+    model = GraphTimingNet(
+        node_feature_count=training_samples[0].node_features.shape[1],
+        edge_feature_count=training_samples[0].edge_features.shape[1],
+        global_feature_count=training_samples[0].global_features.shape[0],
+        hidden_dim=hidden_dim,
+        message_passing_steps=message_passing_steps,
+    )
+    optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
+    best_epoch: int | None = None
+    best_val_mae: float | None = None
+    best_state: dict[str, Tensor] | None = None
+    stale_epochs = 0
+    epochs_trained = 0
+
+    for epoch in range(epochs):
+        model.train()
+        for sample in training_samples:
+            optimizer.zero_grad()
+            wns_pred, timing_logit, critical_path_logits = model(
+                sample.node_features,
+                sample.edge_index,
+                sample.edge_features,
+                _normalize_global_features(sample.global_features, stats),
+            )
+            normalized_target = _normalize_target(
+                _sample_regression_target(sample, regression_target),
+                stats,
+            )
+            loss = F.mse_loss(
+                wns_pred,
+                normalized_target,
+            ) + F.binary_cross_entropy_with_logits(timing_logit, sample.timing_met)
+            if sample.critical_path_mask.any():
+                loss = loss + critical_path_loss_weight * F.binary_cross_entropy_with_logits(
+                    critical_path_logits,
+                    sample.critical_path_mask,
+                    pos_weight=critical_path_pos_weight,
+                )
+            loss.backward()
+            optimizer.step()
+        epochs_trained = epoch + 1
+
+        if not validation_samples:
+            continue
+        val_metrics = _evaluate_split(
+            model,
+            validation_samples,
+            stats=stats,
+            regression_target=regression_target,
+        )
+        val_mae = val_metrics["mae"]
+        if best_val_mae is None or val_mae < best_val_mae:
+            best_epoch = epoch + 1
+            best_val_mae = val_mae
+            best_state = deepcopy(model.state_dict())
+            stale_epochs = 0
+        else:
+            stale_epochs += 1
+            if patience is not None and stale_epochs >= patience:
+                break
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+    return model, {
+        "epochs": epochs,
+        "epochs_trained": epochs_trained,
+        "best_epoch": best_epoch,
+    }
 
 
 def _evaluate_split(
@@ -178,6 +364,7 @@ def _evaluate_split(
     samples: list[GraphSample],
     *,
     stats: TrainingStats,
+    regression_target: str = "wns",
 ) -> dict[str, Any]:
     if not samples:
         return {"rows": 0, "mae": None, "accuracy": None}
@@ -185,23 +372,43 @@ def _evaluate_split(
     model.eval()
     absolute_errors = []
     correct = []
+    true_positives = 0
+    false_positives = 0
+    false_negatives = 0
     with torch.no_grad():
         for sample in samples:
-            wns_pred, timing_logit = model(
+            wns_pred, timing_logit, critical_path_logits = model(
                 sample.node_features,
                 sample.edge_index,
+                sample.edge_features,
                 _normalize_global_features(sample.global_features, stats),
             )
             absolute_errors.append(
-                float(torch.abs(_denormalize_wns(wns_pred, stats) - sample.wns_ns))
+                float(
+                    torch.abs(
+                        _predicted_wns(
+                            wns_pred,
+                            sample,
+                            stats=stats,
+                            regression_target=regression_target,
+                        )
+                        - sample.wns_ns
+                    )
+                )
             )
             timing_pred = float(torch.sigmoid(timing_logit) >= 0.5)
             correct.append(timing_pred == float(sample.timing_met))
+            path_pred = torch.sigmoid(critical_path_logits) >= 0.5
+            path_true = sample.critical_path_mask.bool()
+            true_positives += int((path_pred & path_true).sum())
+            false_positives += int((path_pred & ~path_true).sum())
+            false_negatives += int((~path_pred & path_true).sum())
 
     return {
         "rows": len(samples),
         "mae": mean(absolute_errors),
         "accuracy": mean(correct),
+        "critical_path_f1": _f1_score(true_positives, false_positives, false_negatives),
     }
 
 
@@ -216,30 +423,95 @@ def _global_features(row: dict[str, Any]) -> list[float]:
     ]
 
 
+def _edge_feature_count(graph: dict[str, Any]) -> int:
+    if graph["edge_features"]:
+        return len(graph["edge_features"][0])
+    return 1
+
+
+def _critical_path_delay(row: dict[str, Any]) -> float:
+    value = row["labels"].get("critical_path_delay_ns")
+    if value is None:
+        value = (1000.0 / float(row["target_clock_mhz"])) - float(
+            row["labels"]["wns_ns"]
+        )
+    return float(value)
+
+
 def _as_float(value: Any) -> float:
     return 0.0 if value is None else float(value)
 
 
-def _fit_training_stats(samples: list[GraphSample]) -> TrainingStats:
+def _fit_training_stats(
+    samples: list[GraphSample],
+    *,
+    regression_target: str = "wns",
+) -> TrainingStats:
     global_features = torch.stack([sample.global_features for sample in samples])
-    wns_values = torch.stack([sample.wns_ns for sample in samples])
+    target_values = torch.stack(
+        [_sample_regression_target(sample, regression_target) for sample in samples]
+    )
     global_std = global_features.std(dim=0, unbiased=False).clamp_min(1e-6)
-    wns_std = wns_values.std(unbiased=False).clamp_min(1e-6)
+    target_std = target_values.std(unbiased=False).clamp_min(1e-6)
     return TrainingStats(
         global_mean=global_features.mean(dim=0),
         global_std=global_std,
-        wns_mean=wns_values.mean(),
-        wns_std=wns_std,
+        target_mean=target_values.mean(),
+        target_std=target_std,
     )
+
+
+def _critical_path_pos_weight(samples: list[GraphSample]) -> Tensor:
+    positives = sum(float(sample.critical_path_mask.sum()) for sample in samples)
+    total = sum(sample.critical_path_mask.numel() for sample in samples)
+    if positives == 0:
+        return torch.tensor(1.0, dtype=torch.float32)
+    negatives = total - positives
+    return torch.tensor(negatives / positives, dtype=torch.float32)
+
+
+def _f1_score(true_positives: int, false_positives: int, false_negatives: int) -> float | None:
+    denominator = (2 * true_positives) + false_positives + false_negatives
+    if denominator == 0:
+        return None
+    return (2 * true_positives) / denominator
 
 
 def _normalize_global_features(features: Tensor, stats: TrainingStats) -> Tensor:
     return (features - stats.global_mean) / stats.global_std
 
 
-def _normalize_wns(wns_ns: Tensor, stats: TrainingStats) -> Tensor:
-    return (wns_ns - stats.wns_mean) / stats.wns_std
+def _normalize_target(target: Tensor, stats: TrainingStats) -> Tensor:
+    return (target - stats.target_mean) / stats.target_std
 
 
-def _denormalize_wns(wns_ns: Tensor, stats: TrainingStats) -> Tensor:
-    return (wns_ns * stats.wns_std) + stats.wns_mean
+def _denormalize_target(target: Tensor, stats: TrainingStats) -> Tensor:
+    return (target * stats.target_std) + stats.target_mean
+
+
+def _sample_regression_target(sample: GraphSample, regression_target: str) -> Tensor:
+    if regression_target == "wns":
+        return sample.wns_ns
+    if regression_target == "delay":
+        return sample.critical_path_delay_ns
+    raise ValueError(f"Unsupported regression target: {regression_target}")
+
+
+def _predicted_wns(
+    prediction: Tensor,
+    sample: GraphSample,
+    *,
+    stats: TrainingStats,
+    regression_target: str,
+) -> Tensor:
+    denormalized = _denormalize_target(prediction, stats)
+    if regression_target == "wns":
+        return denormalized
+    if regression_target == "delay":
+        return torch.tensor(1000.0 / sample.target_clock_mhz) - denormalized
+    raise ValueError(f"Unsupported regression target: {regression_target}")
+
+
+def _validate_regression_target(regression_target: str) -> None:
+    if regression_target not in {"wns", "delay"}:
+        raise ValueError("regression_target must be either 'wns' or 'delay'.")

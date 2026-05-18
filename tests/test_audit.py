@@ -33,7 +33,12 @@ class AuditTests(unittest.TestCase):
         rows = [
             {
                 "design_id": "a",
+                "family": "demo",
                 "split": "train",
+                "target_clock_mhz": 100.0,
+                "graph_path": "a.json",
+                "split_strategy": "grouped-design",
+                "graph_stage": "pre-route",
                 "labels": {
                     "critical_path_cells": ["n1"],
                     "critical_path_unmapped_cells": ["n2"],
@@ -41,7 +46,12 @@ class AuditTests(unittest.TestCase):
             },
             {
                 "design_id": "b",
+                "family": "demo",
                 "split": "test",
+                "target_clock_mhz": 200.0,
+                "graph_path": "b.json",
+                "split_strategy": "grouped-design",
+                "graph_stage": "pre-route",
                 "labels": {
                     "critical_path_cells": ["n3"],
                     "critical_path_unmapped_cells": [],
@@ -59,8 +69,69 @@ class AuditTests(unittest.TestCase):
             audit = audit_graph_samples(path)
 
         self.assertTrue(audit["ready_for_training"])
+        self.assertEqual(audit["split_strategy"], "grouped-design")
+        self.assertEqual(audit["graph_stage"], "pre-route")
         self.assertEqual(audit["critical_path_cells"]["mapped"], 2)
         self.assertEqual(audit["critical_path_cells"]["mapping_ratio"], 2 / 3)
+
+    def test_audit_graph_samples_allows_frequency_holdout_design_overlap(self) -> None:
+        rows = [
+            {
+                "design_id": "a",
+                "family": "demo",
+                "split": split,
+                "target_clock_mhz": frequency,
+                "graph_path": "a.json",
+                "split_strategy": "frequency-holdout",
+                "graph_stage": "pre-route",
+                "labels": {
+                    "critical_path_cells": [],
+                    "critical_path_unmapped_cells": [],
+                },
+            }
+            for split, frequency in [("train", 100.0), ("test", 200.0)]
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "samples.jsonl"
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            audit = audit_graph_samples(path)
+
+        self.assertTrue(audit["ready_for_training"])
+        self.assertEqual(audit["leaking_designs"], ["a"])
+        self.assertEqual(audit["issues"], [])
+
+    def test_audit_graph_samples_rejects_grouped_design_leakage(self) -> None:
+        rows = [
+            {
+                "design_id": "a",
+                "family": "demo",
+                "split": split,
+                "target_clock_mhz": frequency,
+                "graph_path": "a.json",
+                "split_strategy": "grouped-design",
+                "graph_stage": "pre-route",
+                "labels": {
+                    "critical_path_cells": [],
+                    "critical_path_unmapped_cells": [],
+                },
+            }
+            for split, frequency in [("train", 100.0), ("test", 200.0)]
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "samples.jsonl"
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            audit = audit_graph_samples(path)
+
+        self.assertFalse(audit["ready_for_training"])
+        self.assertEqual(audit["issues"], ["design_split_leakage"])
 
     def test_audit_dataset_treats_route_seeds_as_distinct_samples(self) -> None:
         rows = [

@@ -5,8 +5,17 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-BASE_NODE_FEATURE_NAMES = ["fanin", "fanout", "input_ports", "output_ports"]
-EDGE_FEATURE_NAMES = ["width"]
+BASE_NODE_FEATURE_NAMES = [
+    "fanin",
+    "fanout",
+    "input_ports",
+    "output_ports",
+    "bel_x",
+    "bel_y",
+    "is_ff",
+    "has_carry",
+]
+EDGE_FEATURE_NAMES = ["width", "manhattan_distance"]
 
 
 def build_cell_graph(
@@ -60,8 +69,18 @@ def build_cell_graph(
                 "fanout": fanout[cell_name],
                 "input_ports": input_ports,
                 "output_ports": output_ports,
+                "bel_x": _bel_coordinate(cell, axis="x"),
+                "bel_y": _bel_coordinate(cell, axis="y"),
+                "is_ff": _is_ff_cell(cell),
+                "has_carry": _has_carry(cell),
             }
         )
+
+    node_by_id = {node["id"]: node for node in nodes}
+    for edge in edges:
+        source = node_by_id[edge["source"]]
+        target = node_by_id[edge["target"]]
+        edge["manhattan_distance"] = _manhattan_distance(source, target)
 
     return {
         "design_id": design_id or top_module,
@@ -100,6 +119,46 @@ def write_graphs_from_corpus(
     return written_paths
 
 
+def write_graphs_from_runs(
+    dataset_path: str | Path,
+    sweep_roots: list[str | Path],
+    output_dir: str | Path,
+    *,
+    netlist_name: str = "routed.json",
+    top_module: str = "top",
+) -> list[Path]:
+    output_root = Path(output_dir)
+    output_root.mkdir(parents=True, exist_ok=True)
+    roots = [Path(root) for root in sweep_roots]
+    written_paths: list[Path] = []
+
+    for line in Path(dataset_path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        sample_id = _sample_id_for_row(row)
+        netlist_path = _find_run_netlist(
+            roots,
+            design_id=row["design_id"],
+            target_clock_mhz=row["target_clock_mhz"],
+            route_seed=row.get("metadata", {}).get("route_seed"),
+            netlist_name=netlist_name,
+        )
+        graph = build_cell_graph(
+            netlist_path.read_text(encoding="utf-8"),
+            top_module=top_module,
+            design_id=row["design_id"],
+        )
+        output_path = output_root / f"{sample_id}.json"
+        output_path.write_text(
+            json.dumps(graph, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        written_paths.append(output_path)
+
+    return written_paths
+
+
 def build_graph_feature_schema(graph_dir: str | Path) -> dict[str, list[str]]:
     cell_types = sorted(
         {
@@ -121,13 +180,16 @@ def vectorize_graph(graph: dict[str, Any], schema: dict[str, list[str]]) -> dict
     cell_types = schema["cell_types"]
     node_features = []
     for node in graph["nodes"]:
-        base_features = [node[name] for name in BASE_NODE_FEATURE_NAMES]
+        base_features = [node.get(name, 0.0) for name in BASE_NODE_FEATURE_NAMES]
         one_hot = [int(node["cell_type"] == cell_type) for cell_type in cell_types]
         node_features.append(base_features + one_hot)
 
     edge_sources = [node_index[edge["source"]] for edge in graph["edges"]]
     edge_targets = [node_index[edge["target"]] for edge in graph["edges"]]
-    edge_features = [[edge["width"]] for edge in graph["edges"]]
+    edge_features = [
+        [edge.get(name, 0.0) for name in EDGE_FEATURE_NAMES]
+        for edge in graph["edges"]
+    ]
 
     return {
         "design_id": graph["design_id"],
@@ -168,3 +230,74 @@ def write_vectorized_graphs(
         )
 
     return schema, written_paths
+
+
+def _sample_id_for_row(row: dict[str, Any]) -> str:
+    suffix = str(row["target_clock_mhz"]).replace(".", "p")
+    sample_id = f"{row['design_id']}@{suffix}mhz"
+    route_seed = row.get("metadata", {}).get("route_seed")
+    if route_seed is not None:
+        sample_id += f"@seed{route_seed}"
+    return sample_id
+
+
+def _find_run_netlist(
+    sweep_roots: list[Path],
+    *,
+    design_id: str,
+    target_clock_mhz: float,
+    route_seed: int | None,
+    netlist_name: str,
+) -> Path:
+    frequency_dir = _frequency_dir_name(target_clock_mhz)
+    relative_dir = Path(frequency_dir) / design_id
+    if route_seed is not None:
+        relative_dir = Path(f"seed_{route_seed}") / relative_dir
+
+    for root in sweep_roots:
+        candidate = root / relative_dir / netlist_name
+        if candidate.exists():
+            return candidate
+
+    sample_id = f"{design_id}@{frequency_dir}"
+    if route_seed is not None:
+        sample_id += f"@seed{route_seed}"
+    raise FileNotFoundError(f"Missing '{netlist_name}' for sample '{sample_id}'.")
+
+
+def _frequency_dir_name(frequency_mhz: float) -> str:
+    frequency = float(frequency_mhz)
+    if frequency.is_integer():
+        return f"{int(frequency)}mhz"
+    return f"{str(frequency).replace('.', 'p')}mhz"
+
+
+def _bel_coordinate(cell: dict[str, Any], *, axis: str) -> int:
+    bel = cell.get("attributes", {}).get("NEXTPNR_BEL", "")
+    if not bel:
+        return 0
+    parts = bel.split("/")
+    prefix = "X" if axis == "x" else "Y"
+    for part in parts:
+        if part.startswith(prefix) and part[1:].isdigit():
+            return int(part[1:])
+    return 0
+
+
+def _is_ff_cell(cell: dict[str, Any]) -> int:
+    cell_type = cell["type"]
+    if cell_type.startswith("SB_DFF"):
+        return 1
+    return int(cell.get("parameters", {}).get("DFF_ENABLE") == "1")
+
+
+def _has_carry(cell: dict[str, Any]) -> int:
+    if cell["type"] == "SB_CARRY":
+        return 1
+    return int(cell.get("parameters", {}).get("CARRY_ENABLE") == "1")
+
+
+def _manhattan_distance(source: dict[str, Any], target: dict[str, Any]) -> int:
+    return abs(int(source.get("bel_x", 0)) - int(target.get("bel_x", 0))) + abs(
+        int(source.get("bel_y", 0)) - int(target.get("bel_y", 0))
+    )

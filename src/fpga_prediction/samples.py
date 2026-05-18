@@ -7,6 +7,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from .dataset import read_jsonl
+
 
 def write_graph_sample_manifest(
     dataset_path: str | Path,
@@ -14,11 +16,17 @@ def write_graph_sample_manifest(
     output_path: str | Path,
     *,
     seed: int = 0,
+    split_strategy: str = "grouped-design",
+    graph_stage: str = "unspecified",
+    val_frequencies_mhz: list[float] | None = None,
+    test_frequencies_mhz: list[float] | None = None,
+    val_families: list[str] | None = None,
+    test_families: list[str] | None = None,
 ) -> Path:
-    rows = _read_jsonl(dataset_path)
+    rows = read_jsonl(dataset_path)
     graphs = {path.stem: path for path in Path(graph_dir).glob("*.json")}
     design_metadata = _design_metadata(rows)
-    splits = _assign_grouped_splits(design_metadata, seed=seed)
+    design_splits = _assign_grouped_splits(design_metadata, seed=seed)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -45,16 +53,31 @@ def write_graph_sample_manifest(
             unmapped_critical_path_cells = [
                 cell for cell in critical_path_cells if cell not in graph_node_ids
             ]
+            split = _sample_split(
+                row,
+                design_metadata=design_metadata,
+                design_splits=design_splits,
+                split_strategy=split_strategy,
+                val_frequencies_mhz=val_frequencies_mhz,
+                test_frequencies_mhz=test_frequencies_mhz,
+                val_families=val_families,
+                test_families=test_families,
+            )
+            if split is None:
+                continue
             sample = {
                 "sample_id": sample_id,
                 "design_id": design_id,
                 "family": design_metadata[design_id]["family"],
-                "split": splits[design_id],
+                "split": split,
+                "split_strategy": split_strategy,
+                "graph_stage": graph_stage,
                 "graph_path": relative_graph_path,
                 "route_seed": route_seed,
                 "target_clock_mhz": row["target_clock_mhz"],
                 "labels": {
                     "wns_ns": timing["wns_ns"],
+                    "critical_path_delay_ns": timing.get("critical_path_delay_ns"),
                     "timing_met": timing["timing_met"],
                     "critical_path_cells": mapped_critical_path_cells,
                     "critical_path_unmapped_cells": unmapped_critical_path_cells,
@@ -102,6 +125,79 @@ def _assign_grouped_splits(
     return assignments
 
 
+def _sample_split(
+    row: dict[str, Any],
+    *,
+    design_metadata: dict[str, dict[str, Any]],
+    design_splits: dict[str, str],
+    split_strategy: str,
+    val_frequencies_mhz: list[float] | None,
+    test_frequencies_mhz: list[float] | None,
+    val_families: list[str] | None,
+    test_families: list[str] | None,
+) -> str | None:
+    if split_strategy == "grouped-design":
+        return design_splits[row["design_id"]]
+
+    if split_strategy == "frequency-holdout":
+        return _frequency_split(
+            float(row["target_clock_mhz"]),
+            val_frequencies_mhz=val_frequencies_mhz,
+            test_frequencies_mhz=test_frequencies_mhz,
+        )
+
+    family = design_metadata[row["design_id"]]["family"]
+    if split_strategy == "family-holdout":
+        return _family_split(
+            family,
+            val_families=val_families,
+            test_families=test_families,
+        )
+
+    if split_strategy == "design-frequency-holdout":
+        frequency_split = _frequency_split(
+            float(row["target_clock_mhz"]),
+            val_frequencies_mhz=val_frequencies_mhz,
+            test_frequencies_mhz=test_frequencies_mhz,
+        )
+        design_split = design_splits[row["design_id"]]
+        if design_split == frequency_split:
+            return design_split
+        return None
+
+    raise ValueError(f"Unsupported split strategy: {split_strategy}")
+
+
+def _frequency_split(
+    target_clock_mhz: float,
+    *,
+    val_frequencies_mhz: list[float] | None,
+    test_frequencies_mhz: list[float] | None,
+) -> str:
+    if not test_frequencies_mhz:
+        raise ValueError("frequency-based splits require test_frequencies_mhz.")
+    if target_clock_mhz in test_frequencies_mhz:
+        return "test"
+    if val_frequencies_mhz and target_clock_mhz in val_frequencies_mhz:
+        return "val"
+    return "train"
+
+
+def _family_split(
+    family: str,
+    *,
+    val_families: list[str] | None,
+    test_families: list[str] | None,
+) -> str:
+    if not test_families:
+        raise ValueError("family-holdout requires test_families.")
+    if family in test_families:
+        return "test"
+    if val_families and family in val_families:
+        return "val"
+    return "train"
+
+
 def _design_metadata(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     metadata: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -112,15 +208,6 @@ def _design_metadata(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             )
         metadata[row["design_id"]] = design
     return metadata
-
-
-def _read_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    return [
-        json.loads(line)
-        for line in Path(path).read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-
 
 def _stable_rank(seed: int, family: str, design_id: str) -> str:
     return hashlib.sha256(f"{seed}:{family}:{design_id}".encode()).hexdigest()

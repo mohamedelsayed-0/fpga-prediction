@@ -9,6 +9,10 @@ from fpga_prediction.baseline import (
     train_and_evaluate,
     train_and_evaluate_cross_family,
     train_and_evaluate_cross_family_matrix,
+    train_and_evaluate_cross_frequency,
+    train_and_evaluate_cross_frequency_matrix,
+    train_and_evaluate_delay_aware,
+    train_and_evaluate_delay_aware_cross_frequency,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -17,8 +21,15 @@ from fpga_prediction.corpus import (
 )
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import write_vivado_jobs
-from fpga_prediction.graph import write_graphs_from_corpus, write_vectorized_graphs
-from fpga_prediction.gnn import train_and_evaluate_gnn
+from fpga_prediction.graph import (
+    write_graphs_from_corpus,
+    write_graphs_from_runs,
+    write_vectorized_graphs,
+)
+from fpga_prediction.gnn import (
+    train_and_evaluate_gnn,
+    train_and_evaluate_gnn_cross_frequency,
+)
 from fpga_prediction.ingest import build_run_record
 from fpga_prediction.runner import (
     run_openflow_corpus,
@@ -102,6 +113,13 @@ def build_parser() -> argparse.ArgumentParser:
     baseline_parser.add_argument("--dataset", required=True, type=Path)
     baseline_parser.add_argument("--graphs-dir", type=Path)
 
+    delay_baseline_parser = subparsers.add_parser(
+        "train-delay-baseline",
+        help="Predict path delay and derive WNS from the target period.",
+    )
+    delay_baseline_parser.add_argument("--dataset", required=True, type=Path)
+    delay_baseline_parser.add_argument("--graphs-dir", type=Path)
+
     cross_family_parser = subparsers.add_parser(
         "evaluate-cross-family",
         help="Train on one RTL family and evaluate on another.",
@@ -118,6 +136,51 @@ def build_parser() -> argparse.ArgumentParser:
     cross_family_matrix_parser.add_argument("--dataset", required=True, type=Path)
     cross_family_matrix_parser.add_argument("--graphs-dir", type=Path)
 
+    cross_frequency_parser = subparsers.add_parser(
+        "evaluate-cross-frequency",
+        help="Train on one set of target clocks and evaluate on another.",
+    )
+    cross_frequency_parser.add_argument("--dataset", required=True, type=Path)
+    cross_frequency_parser.add_argument(
+        "--train-frequencies-mhz",
+        nargs="+",
+        required=True,
+        type=float,
+    )
+    cross_frequency_parser.add_argument(
+        "--test-frequencies-mhz",
+        nargs="+",
+        required=True,
+        type=float,
+    )
+    cross_frequency_parser.add_argument("--graphs-dir", type=Path)
+
+    delay_cross_frequency_parser = subparsers.add_parser(
+        "evaluate-delay-cross-frequency",
+        help="Evaluate cross-frequency transfer by predicting path delay first.",
+    )
+    delay_cross_frequency_parser.add_argument("--dataset", required=True, type=Path)
+    delay_cross_frequency_parser.add_argument(
+        "--train-frequencies-mhz",
+        nargs="+",
+        required=True,
+        type=float,
+    )
+    delay_cross_frequency_parser.add_argument(
+        "--test-frequencies-mhz",
+        nargs="+",
+        required=True,
+        type=float,
+    )
+    delay_cross_frequency_parser.add_argument("--graphs-dir", type=Path)
+
+    cross_frequency_matrix_parser = subparsers.add_parser(
+        "evaluate-cross-frequency-matrix",
+        help="Evaluate every single-frequency transfer pair.",
+    )
+    cross_frequency_matrix_parser.add_argument("--dataset", required=True, type=Path)
+    cross_frequency_matrix_parser.add_argument("--graphs-dir", type=Path)
+
     graph_parser = subparsers.add_parser(
         "extract-graphs",
         help="Extract cell-level graph JSON files from synthesized corpus netlists.",
@@ -126,6 +189,21 @@ def build_parser() -> argparse.ArgumentParser:
     graph_parser.add_argument("--output-dir", required=True, type=Path)
     graph_parser.add_argument("--netlist-name", default="design.json")
     graph_parser.add_argument("--top-module")
+
+    sample_graph_parser = subparsers.add_parser(
+        "extract-sample-graphs",
+        help="Extract one graph per dataset row from routed sweep artifacts.",
+    )
+    sample_graph_parser.add_argument("--dataset", required=True, type=Path)
+    sample_graph_parser.add_argument(
+        "--sweep-roots",
+        nargs="+",
+        required=True,
+        type=Path,
+    )
+    sample_graph_parser.add_argument("--output-dir", required=True, type=Path)
+    sample_graph_parser.add_argument("--netlist-name", default="routed.json")
+    sample_graph_parser.add_argument("--top-module", default="top")
 
     vectorize_parser = subparsers.add_parser(
         "vectorize-graphs",
@@ -143,6 +221,25 @@ def build_parser() -> argparse.ArgumentParser:
     sample_parser.add_argument("--graphs-dir", required=True, type=Path)
     sample_parser.add_argument("--output", required=True, type=Path)
     sample_parser.add_argument("--seed", type=int, default=0)
+    sample_parser.add_argument(
+        "--split-strategy",
+        choices=[
+            "grouped-design",
+            "frequency-holdout",
+            "family-holdout",
+            "design-frequency-holdout",
+        ],
+        default="grouped-design",
+    )
+    sample_parser.add_argument(
+        "--graph-stage",
+        choices=["unspecified", "pre-route", "routed"],
+        default="unspecified",
+    )
+    sample_parser.add_argument("--val-frequencies-mhz", nargs="+", type=float)
+    sample_parser.add_argument("--test-frequencies-mhz", nargs="+", type=float)
+    sample_parser.add_argument("--val-families", nargs="+")
+    sample_parser.add_argument("--test-families", nargs="+")
 
     audit_parser = subparsers.add_parser(
         "audit-dataset",
@@ -166,7 +263,48 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_parser.add_argument("--hidden-dim", type=int, default=32)
     gnn_parser.add_argument("--message-passing-steps", type=int, default=2)
     gnn_parser.add_argument("--learning-rate", type=float, default=1e-3)
+    gnn_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
+    gnn_parser.add_argument("--regression-target", choices=["wns", "delay"], default="wns")
+    gnn_parser.add_argument("--patience", type=int)
     gnn_parser.add_argument("--seed", type=int, default=0)
+
+    gnn_cross_frequency_parser = subparsers.add_parser(
+        "evaluate-gnn-cross-frequency",
+        help="Train the GNN on one set of clocks and evaluate on another.",
+    )
+    gnn_cross_frequency_parser.add_argument("--samples", required=True, type=Path)
+    gnn_cross_frequency_parser.add_argument(
+        "--train-frequencies-mhz",
+        nargs="+",
+        required=True,
+        type=float,
+    )
+    gnn_cross_frequency_parser.add_argument(
+        "--test-frequencies-mhz",
+        nargs="+",
+        required=True,
+        type=float,
+    )
+    gnn_cross_frequency_parser.add_argument("--epochs", type=int, default=20)
+    gnn_cross_frequency_parser.add_argument("--hidden-dim", type=int, default=32)
+    gnn_cross_frequency_parser.add_argument(
+        "--message-passing-steps",
+        type=int,
+        default=2,
+    )
+    gnn_cross_frequency_parser.add_argument("--learning-rate", type=float, default=1e-3)
+    gnn_cross_frequency_parser.add_argument(
+        "--critical-path-loss-weight",
+        type=float,
+        default=0.1,
+    )
+    gnn_cross_frequency_parser.add_argument(
+        "--regression-target",
+        choices=["wns", "delay"],
+        default="wns",
+    )
+    gnn_cross_frequency_parser.add_argument("--patience", type=int)
+    gnn_cross_frequency_parser.add_argument("--seed", type=int, default=0)
 
     return parser
 
@@ -223,6 +361,17 @@ def main() -> None:
                 sort_keys=True,
             )
         )
+    elif args.command == "train-delay-baseline":
+        print(
+            json.dumps(
+                train_and_evaluate_delay_aware(
+                    args.dataset,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
     elif args.command == "evaluate-cross-family":
         print(
             json.dumps(
@@ -247,9 +396,54 @@ def main() -> None:
                 sort_keys=True,
             )
         )
+    elif args.command == "evaluate-cross-frequency":
+        print(
+            json.dumps(
+                train_and_evaluate_cross_frequency(
+                    args.dataset,
+                    train_frequencies_mhz=args.train_frequencies_mhz,
+                    test_frequencies_mhz=args.test_frequencies_mhz,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-delay-cross-frequency":
+        print(
+            json.dumps(
+                train_and_evaluate_delay_aware_cross_frequency(
+                    args.dataset,
+                    train_frequencies_mhz=args.train_frequencies_mhz,
+                    test_frequencies_mhz=args.test_frequencies_mhz,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-cross-frequency-matrix":
+        print(
+            json.dumps(
+                train_and_evaluate_cross_frequency_matrix(
+                    args.dataset,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
     elif args.command == "extract-graphs":
         write_graphs_from_corpus(
             args.corpus_dir,
+            args.output_dir,
+            netlist_name=args.netlist_name,
+            top_module=args.top_module,
+        )
+    elif args.command == "extract-sample-graphs":
+        write_graphs_from_runs(
+            args.dataset,
+            args.sweep_roots,
             args.output_dir,
             netlist_name=args.netlist_name,
             top_module=args.top_module,
@@ -266,6 +460,12 @@ def main() -> None:
             args.graphs_dir,
             args.output,
             seed=args.seed,
+            split_strategy=args.split_strategy,
+            graph_stage=args.graph_stage,
+            val_frequencies_mhz=args.val_frequencies_mhz,
+            test_frequencies_mhz=args.test_frequencies_mhz,
+            val_families=args.val_families,
+            test_families=args.test_families,
         )
     elif args.command == "audit-dataset":
         print(
@@ -292,6 +492,29 @@ def main() -> None:
                     message_passing_steps=args.message_passing_steps,
                     epochs=args.epochs,
                     learning_rate=args.learning_rate,
+                    critical_path_loss_weight=args.critical_path_loss_weight,
+                    regression_target=args.regression_target,
+                    patience=args.patience,
+                    seed=args.seed,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-gnn-cross-frequency":
+        print(
+            json.dumps(
+                train_and_evaluate_gnn_cross_frequency(
+                    args.samples,
+                    train_frequencies_mhz=args.train_frequencies_mhz,
+                    test_frequencies_mhz=args.test_frequencies_mhz,
+                    hidden_dim=args.hidden_dim,
+                    message_passing_steps=args.message_passing_steps,
+                    epochs=args.epochs,
+                    learning_rate=args.learning_rate,
+                    critical_path_loss_weight=args.critical_path_loss_weight,
+                    regression_target=args.regression_target,
+                    patience=args.patience,
                     seed=args.seed,
                 ),
                 indent=2,

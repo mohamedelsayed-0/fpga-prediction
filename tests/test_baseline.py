@@ -11,6 +11,10 @@ from fpga_prediction.baseline import (
     evaluate_baseline,
     evaluate_cross_family,
     evaluate_cross_family_matrix,
+    evaluate_cross_frequency,
+    evaluate_cross_frequency_matrix,
+    evaluate_delay_aware_baseline,
+    evaluate_delay_aware_cross_frequency,
     load_feature_frame,
 )
 
@@ -54,6 +58,22 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(frame.iloc[0]["lut_count"], 10)
         self.assertTrue(frame.iloc[0]["timing_met"])
 
+    def test_load_feature_frame_drops_rows_with_missing_feature_values(self) -> None:
+        complete = make_row("complete", 100.0, 1.0)
+        incomplete = make_row("incomplete", 100.0, 1.0)
+        incomplete["utilization"]["lut_count"] = None
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset_path = Path(tmpdir) / "runs.jsonl"
+            dataset_path.write_text(
+                "\n".join(json.dumps(row) for row in [complete, incomplete]) + "\n",
+                encoding="utf-8",
+            )
+
+            frame = load_feature_frame(dataset_path)
+
+        self.assertEqual(list(frame["design_id"]), ["complete"])
+
     def test_evaluate_baseline_returns_grouped_metrics(self) -> None:
         frame = pd.DataFrame(
             [
@@ -64,6 +84,7 @@ class BaselineTests(unittest.TestCase):
                     "ff_count": ff,
                     "bram_count": 0,
                     "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
                     "timing_met": wns >= 0,
                 }
                 for design_id, lut, ff in [("a", 10, 20), ("b", 30, 40), ("c", 50, 60)]
@@ -89,6 +110,7 @@ class BaselineTests(unittest.TestCase):
                     "ff_count": ff,
                     "bram_count": 0,
                     "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
                     "timing_met": wns >= 0,
                 }
                 for family, design_id, lut, ff in [
@@ -124,6 +146,7 @@ class BaselineTests(unittest.TestCase):
                     "ff_count": ff,
                     "bram_count": 0,
                     "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
                     "timing_met": wns >= 0,
                 }
                 for family, design_id, lut, ff, rows in [
@@ -154,6 +177,7 @@ class BaselineTests(unittest.TestCase):
                     "ff_count": ff,
                     "bram_count": 0,
                     "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
                     "timing_met": wns >= 0,
                 }
                 for family, design_id, lut, ff in [
@@ -172,6 +196,106 @@ class BaselineTests(unittest.TestCase):
             ["adder_tree", "fir_filter", "pipeline_chain"],
         )
         self.assertEqual(len(metrics["pairs"]), 6)
+
+    def test_evaluate_cross_frequency_trains_and_tests_on_distinct_clocks(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
+                    "timing_met": wns >= 0,
+                }
+                for design_id, lut, ff in [("a", 10, 20), ("b", 30, 40)]
+                for freq, wns in [(100.0, 1.0), (200.0, -1.0)]
+            ]
+        )
+
+        metrics = evaluate_cross_frequency(
+            frame,
+            train_frequencies_mhz=[100.0],
+            test_frequencies_mhz=[200.0],
+        )
+
+        self.assertEqual(metrics["train_frequencies_mhz"], [100.0])
+        self.assertEqual(metrics["test_frequencies_mhz"], [200.0])
+        self.assertEqual(metrics["train_rows"], 2)
+        self.assertEqual(metrics["test_rows"], 2)
+
+    def test_evaluate_cross_frequency_matrix_runs_every_direction(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "timing_met": wns >= 0,
+                }
+                for design_id, lut, ff in [("a", 10, 20), ("b", 30, 40)]
+                for freq, wns in [(100.0, 1.0), (200.0, -1.0), (300.0, -2.0)]
+            ]
+        )
+
+        metrics = evaluate_cross_frequency_matrix(frame)
+
+        self.assertEqual(metrics["frequencies_mhz"], [100.0, 200.0, 300.0])
+        self.assertEqual(len(metrics["pairs"]), 6)
+
+    def test_evaluate_delay_aware_baseline_derives_wns_from_predicted_delay(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
+                    "timing_met": wns >= 0,
+                }
+                for design_id, lut, ff in [("a", 10, 20), ("b", 30, 40)]
+                for freq, wns in [(100.0, 1.0), (200.0, -1.0)]
+            ]
+        )
+
+        metrics = evaluate_delay_aware_baseline(frame, n_splits=2)
+
+        self.assertEqual(metrics["regression_target"], "critical_path_delay_ns")
+        self.assertIn("mae", metrics["regression"])
+
+    def test_evaluate_delay_aware_cross_frequency_uses_path_delay_target(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
+                    "timing_met": wns >= 0,
+                }
+                for design_id, lut, ff in [("a", 10, 20), ("b", 30, 40)]
+                for freq, wns in [(100.0, 1.0), (200.0, -1.0)]
+            ]
+        )
+
+        metrics = evaluate_delay_aware_cross_frequency(
+            frame,
+            train_frequencies_mhz=[100.0],
+            test_frequencies_mhz=[200.0],
+        )
+
+        self.assertEqual(metrics["regression_target"], "critical_path_delay_ns")
 
     def test_attach_graph_features_merges_graph_summaries(self) -> None:
         frame = pd.DataFrame(
@@ -216,6 +340,47 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(merged.iloc[0]["node_count"], 2)
         self.assertEqual(merged.iloc[0]["edge_count"], 1)
         self.assertTrue(set(GRAPH_FEATURE_COLUMNS).issubset(merged.columns))
+
+    def test_attach_graph_features_uses_sample_ids_for_routed_graphs(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "sample_id": "demo@100p0mhz@seed1",
+                    "design_id": "demo",
+                    "target_clock_mhz": 100.0,
+                    "lut_count": 1,
+                    "ff_count": 1,
+                    "bram_count": 0,
+                    "wns_ns": 1.0,
+                    "timing_met": True,
+                },
+                {
+                    "sample_id": "demo@200p0mhz@seed1",
+                    "design_id": "demo",
+                    "target_clock_mhz": 200.0,
+                    "lut_count": 1,
+                    "ff_count": 1,
+                    "bram_count": 0,
+                    "wns_ns": -1.0,
+                    "timing_met": False,
+                },
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "demo@100p0mhz@seed1.json").write_text(
+                json.dumps(
+                    {
+                        "design_id": "demo",
+                        "nodes": [{"cell_type": "ICESTORM_LC", "fanin": 0, "fanout": 0}],
+                        "edges": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            merged = attach_graph_features(frame, tmpdir)
+
+        self.assertEqual(list(merged["sample_id"]), ["demo@100p0mhz@seed1"])
 
 
 if __name__ == "__main__":

@@ -31,6 +31,10 @@ GRAPH_FEATURE_COLUMNS = [
     "lut_nodes",
     "ff_nodes",
     "carry_nodes",
+    "mean_edge_distance",
+    "max_edge_distance",
+    "placement_span_x",
+    "placement_span_y",
 ]
 
 
@@ -45,19 +49,21 @@ def load_feature_frame(path: str | Path) -> pd.DataFrame:
     for row in rows:
         flattened.append(
             {
+                "sample_id": _sample_id_for_row(row),
                 "design_id": row["design_id"],
                 "family": row.get("metadata", {}).get("design", {}).get("family"),
                 "target_clock_mhz": row["target_clock_mhz"],
-                "lut_count": row["utilization"]["lut_count"] or 0,
-                "ff_count": row["utilization"]["ff_count"] or 0,
-                "bram_count": row["utilization"]["bram_count"] or 0,
+                "lut_count": row["utilization"]["lut_count"],
+                "ff_count": row["utilization"]["ff_count"],
+                "bram_count": row["utilization"]["bram_count"],
                 "wns_ns": row["timing"]["wns_ns"],
+                "critical_path_delay_ns": row["timing"].get("critical_path_delay_ns"),
                 "timing_met": row["timing"]["timing_met"],
             }
         )
 
     frame = pd.DataFrame(flattened)
-    return frame.dropna(subset=["wns_ns", "timing_met"])
+    return frame.dropna(subset=FEATURE_COLUMNS + ["wns_ns", "timing_met"])
 
 
 def load_graph_feature_frame(path: str | Path) -> pd.DataFrame:
@@ -65,23 +71,32 @@ def load_graph_feature_frame(path: str | Path) -> pd.DataFrame:
     for graph_path in Path(path).glob("*.json"):
         graph = json.loads(graph_path.read_text(encoding="utf-8"))
         nodes = graph["nodes"]
+        edges = graph["edges"]
         node_count = len(nodes)
+        x_coords = [node.get("bel_x", 0) for node in nodes]
+        y_coords = [node.get("bel_y", 0) for node in nodes]
+        edge_distances = [edge.get("manhattan_distance", 0) for edge in edges]
         rows.append(
             {
+                "sample_id": graph_path.stem if "@" in graph_path.stem else None,
                 "design_id": graph["design_id"],
                 "node_count": node_count,
-                "edge_count": len(graph["edges"]),
+                "edge_count": len(edges),
                 "mean_fanin": (
                     sum(node["fanin"] for node in nodes) / node_count if node_count else 0.0
                 ),
                 "mean_fanout": (
                     sum(node["fanout"] for node in nodes) / node_count if node_count else 0.0
                 ),
-                "lut_nodes": sum(node["cell_type"] == "SB_LUT4" for node in nodes),
-                "ff_nodes": sum(
-                    node["cell_type"].startswith("SB_DFF") for node in nodes
+                "lut_nodes": sum(_is_lut_node(node) for node in nodes),
+                "ff_nodes": sum(_is_ff_node(node) for node in nodes),
+                "carry_nodes": sum(_has_carry_node(node) for node in nodes),
+                "mean_edge_distance": (
+                    sum(edge_distances) / len(edge_distances) if edge_distances else 0.0
                 ),
-                "carry_nodes": sum(node["cell_type"] == "SB_CARRY" for node in nodes),
+                "max_edge_distance": max(edge_distances) if edge_distances else 0.0,
+                "placement_span_x": max(x_coords) - min(x_coords) if x_coords else 0.0,
+                "placement_span_y": max(y_coords) - min(y_coords) if y_coords else 0.0,
             }
         )
     return pd.DataFrame(rows)
@@ -89,6 +104,8 @@ def load_graph_feature_frame(path: str | Path) -> pd.DataFrame:
 
 def attach_graph_features(frame: pd.DataFrame, graph_dir: str | Path) -> pd.DataFrame:
     graph_features = load_graph_feature_frame(graph_dir)
+    if graph_features["sample_id"].notna().any():
+        return frame.merge(graph_features, on=["sample_id", "design_id"], how="inner")
     return frame.merge(graph_features, on="design_id", how="inner")
 
 
@@ -161,12 +178,96 @@ def evaluate_baseline(
     }
 
 
+def evaluate_delay_aware_baseline(
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str] | None = None,
+    n_splits: int = 3,
+) -> dict[str, Any]:
+    groups = frame["design_id"]
+    unique_group_count = groups.nunique()
+    if unique_group_count < 2:
+        raise ValueError("Need at least two distinct designs for grouped evaluation.")
+
+    split_count = min(n_splits, unique_group_count)
+    splitter = GroupKFold(n_splits=split_count)
+    selected_features = feature_columns or FEATURE_COLUMNS
+    features = frame[selected_features]
+    delays = frame["critical_path_delay_ns"]
+    timing_met = frame["timing_met"].astype(int)
+    regression_scores: dict[str, list[float]] = {"mae": [], "rmse": [], "r2": []}
+    classification_scores: dict[str, list[float]] = {
+        "accuracy": [],
+        "f1": [],
+        "roc_auc": [],
+    }
+
+    for train_idx, test_idx in splitter.split(features, groups=groups):
+        regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+        regressor.fit(features.iloc[train_idx], delays.iloc[train_idx])
+
+        delay_pred = regressor.predict(features.iloc[test_idx])
+        wns_pred = _wns_from_delay(
+            frame.iloc[test_idx]["target_clock_mhz"],
+            delay_pred,
+        )
+        class_pred = wns_pred >= 0
+        class_prob = _timing_probability_from_delay(
+            frame.iloc[test_idx]["target_clock_mhz"],
+            delay_pred,
+        )
+
+        regression_scores["mae"].append(
+            float(mean_absolute_error(frame.iloc[test_idx]["wns_ns"], wns_pred))
+        )
+        regression_scores["rmse"].append(
+            float(mean_squared_error(frame.iloc[test_idx]["wns_ns"], wns_pred) ** 0.5)
+        )
+        regression_scores["r2"].append(
+            float(r2_score(frame.iloc[test_idx]["wns_ns"], wns_pred))
+        )
+        classification_scores["accuracy"].append(
+            float(accuracy_score(timing_met.iloc[test_idx], class_pred))
+        )
+        classification_scores["f1"].append(
+            float(f1_score(timing_met.iloc[test_idx], class_pred, zero_division=0))
+        )
+        if timing_met.iloc[test_idx].nunique() == 2:
+            classification_scores["roc_auc"].append(
+                float(roc_auc_score(timing_met.iloc[test_idx], class_prob))
+            )
+
+    return {
+        "rows": int(len(frame)),
+        "designs": int(unique_group_count),
+        "features": selected_features,
+        "regression_target": "critical_path_delay_ns",
+        "regression": _average_scores(regression_scores),
+        "classification": _average_scores(classification_scores),
+    }
+
+
 def train_and_evaluate(path: str | Path, *, graph_dir: str | Path | None = None) -> dict[str, Any]:
     frame = load_feature_frame(path)
     if graph_dir is None:
         return evaluate_baseline(frame)
     frame = attach_graph_features(frame, graph_dir)
     return evaluate_baseline(frame, feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS)
+
+
+def train_and_evaluate_delay_aware(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path).dropna(subset=["critical_path_delay_ns"])
+    if graph_dir is None:
+        return evaluate_delay_aware_baseline(frame)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_delay_aware_baseline(
+        frame,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
 
 
 def evaluate_cross_family(
@@ -291,6 +392,196 @@ def train_and_evaluate_cross_family_matrix(
     )
 
 
+def evaluate_cross_frequency(
+    frame: pd.DataFrame,
+    *,
+    train_frequencies_mhz: list[float],
+    test_frequencies_mhz: list[float],
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    train_frame = frame[frame["target_clock_mhz"].isin(train_frequencies_mhz)]
+    test_frame = frame[frame["target_clock_mhz"].isin(test_frequencies_mhz)]
+    if train_frame.empty:
+        raise ValueError("No rows found for the requested training frequencies.")
+    if test_frame.empty:
+        raise ValueError("No rows found for the requested test frequencies.")
+
+    selected_features = feature_columns or FEATURE_COLUMNS
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    classifier = RandomForestClassifier(n_estimators=200, random_state=0)
+
+    regressor.fit(train_frame[selected_features], train_frame["wns_ns"])
+    classifier.fit(
+        train_frame[selected_features],
+        train_frame["timing_met"].astype(int),
+    )
+
+    wns_pred = regressor.predict(test_frame[selected_features])
+    class_pred = classifier.predict(test_frame[selected_features])
+    class_prob = _positive_class_probability(classifier, test_frame[selected_features])
+    test_labels = test_frame["timing_met"].astype(int)
+
+    return {
+        "train_frequencies_mhz": sorted(float(freq) for freq in train_frequencies_mhz),
+        "test_frequencies_mhz": sorted(float(freq) for freq in test_frequencies_mhz),
+        "train_rows": int(len(train_frame)),
+        "test_rows": int(len(test_frame)),
+        "train_designs": int(train_frame["design_id"].nunique()),
+        "test_designs": int(test_frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression": {
+            "mae": float(mean_absolute_error(test_frame["wns_ns"], wns_pred)),
+            "rmse": float(mean_squared_error(test_frame["wns_ns"], wns_pred) ** 0.5),
+            "r2": float(r2_score(test_frame["wns_ns"], wns_pred)),
+        },
+        "classification": {
+            "accuracy": float(accuracy_score(test_labels, class_pred)),
+            "f1": float(f1_score(test_labels, class_pred, zero_division=0)),
+            "roc_auc": (
+                float(roc_auc_score(test_labels, class_prob))
+                if test_labels.nunique() == 2
+                else None
+            ),
+        },
+    }
+
+
+def evaluate_delay_aware_cross_frequency(
+    frame: pd.DataFrame,
+    *,
+    train_frequencies_mhz: list[float],
+    test_frequencies_mhz: list[float],
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    train_frame = frame[frame["target_clock_mhz"].isin(train_frequencies_mhz)]
+    test_frame = frame[frame["target_clock_mhz"].isin(test_frequencies_mhz)]
+    if train_frame.empty:
+        raise ValueError("No rows found for the requested training frequencies.")
+    if test_frame.empty:
+        raise ValueError("No rows found for the requested test frequencies.")
+
+    selected_features = feature_columns or FEATURE_COLUMNS
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    regressor.fit(train_frame[selected_features], train_frame["critical_path_delay_ns"])
+
+    delay_pred = regressor.predict(test_frame[selected_features])
+    wns_pred = _wns_from_delay(test_frame["target_clock_mhz"], delay_pred)
+    class_pred = wns_pred >= 0
+    class_prob = _timing_probability_from_delay(
+        test_frame["target_clock_mhz"],
+        delay_pred,
+    )
+    test_labels = test_frame["timing_met"].astype(int)
+    return {
+        "train_frequencies_mhz": sorted(float(freq) for freq in train_frequencies_mhz),
+        "test_frequencies_mhz": sorted(float(freq) for freq in test_frequencies_mhz),
+        "train_rows": int(len(train_frame)),
+        "test_rows": int(len(test_frame)),
+        "train_designs": int(train_frame["design_id"].nunique()),
+        "test_designs": int(test_frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression_target": "critical_path_delay_ns",
+        "regression": {
+            "mae": float(mean_absolute_error(test_frame["wns_ns"], wns_pred)),
+            "rmse": float(mean_squared_error(test_frame["wns_ns"], wns_pred) ** 0.5),
+            "r2": float(r2_score(test_frame["wns_ns"], wns_pred)),
+        },
+        "classification": {
+            "accuracy": float(accuracy_score(test_labels, class_pred)),
+            "f1": float(f1_score(test_labels, class_pred, zero_division=0)),
+            "roc_auc": (
+                float(roc_auc_score(test_labels, class_prob))
+                if test_labels.nunique() == 2
+                else None
+            ),
+        },
+    }
+
+
+def train_and_evaluate_cross_frequency(
+    path: str | Path,
+    *,
+    train_frequencies_mhz: list[float],
+    test_frequencies_mhz: list[float],
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if graph_dir is None:
+        return evaluate_cross_frequency(
+            frame,
+            train_frequencies_mhz=train_frequencies_mhz,
+            test_frequencies_mhz=test_frequencies_mhz,
+        )
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_cross_frequency(
+        frame,
+        train_frequencies_mhz=train_frequencies_mhz,
+        test_frequencies_mhz=test_frequencies_mhz,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
+def train_and_evaluate_delay_aware_cross_frequency(
+    path: str | Path,
+    *,
+    train_frequencies_mhz: list[float],
+    test_frequencies_mhz: list[float],
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path).dropna(subset=["critical_path_delay_ns"])
+    if graph_dir is None:
+        return evaluate_delay_aware_cross_frequency(
+            frame,
+            train_frequencies_mhz=train_frequencies_mhz,
+            test_frequencies_mhz=test_frequencies_mhz,
+        )
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_delay_aware_cross_frequency(
+        frame,
+        train_frequencies_mhz=train_frequencies_mhz,
+        test_frequencies_mhz=test_frequencies_mhz,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
+def evaluate_cross_frequency_matrix(
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    frequencies = sorted(float(freq) for freq in frame["target_clock_mhz"].unique())
+    pairs = [
+        evaluate_cross_frequency(
+            frame,
+            train_frequencies_mhz=[train_frequency],
+            test_frequencies_mhz=[test_frequency],
+            feature_columns=feature_columns,
+        )
+        for train_frequency in frequencies
+        for test_frequency in frequencies
+        if train_frequency != test_frequency
+    ]
+    return {
+        "frequencies_mhz": frequencies,
+        "pairs": pairs,
+    }
+
+
+def train_and_evaluate_cross_frequency_matrix(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if graph_dir is None:
+        return evaluate_cross_frequency_matrix(frame)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_cross_frequency_matrix(
+        frame,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
 def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:
     return {name: (mean(values) if values else None) for name, values in scores.items()}
 
@@ -304,3 +595,33 @@ def _positive_class_probability(
     if 1 not in classes:
         return [0.0] * len(features)
     return probabilities[:, classes.index(1)]
+
+
+def _wns_from_delay(target_clock_mhz: pd.Series, delay_pred: Any) -> Any:
+    return (1000.0 / target_clock_mhz.to_numpy()) - delay_pred
+
+
+def _timing_probability_from_delay(target_clock_mhz: pd.Series, delay_pred: Any) -> Any:
+    # Monotonic score for ROC-AUC: larger margin implies higher pass likelihood.
+    return _wns_from_delay(target_clock_mhz, delay_pred)
+
+
+def _sample_id_for_row(row: dict[str, Any]) -> str:
+    suffix = str(row["target_clock_mhz"]).replace(".", "p")
+    sample_id = f"{row['design_id']}@{suffix}mhz"
+    route_seed = row.get("metadata", {}).get("route_seed")
+    if route_seed is not None:
+        sample_id += f"@seed{route_seed}"
+    return sample_id
+
+
+def _is_lut_node(node: dict[str, Any]) -> bool:
+    return node["cell_type"] in {"SB_LUT4", "ICESTORM_LC"}
+
+
+def _is_ff_node(node: dict[str, Any]) -> bool:
+    return node["cell_type"].startswith("SB_DFF") or bool(node.get("is_ff"))
+
+
+def _has_carry_node(node: dict[str, Any]) -> bool:
+    return node["cell_type"] == "SB_CARRY" or bool(node.get("has_carry"))

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-import json
 from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import mean
 from typing import Any
+
+from .dataset import read_jsonl
 
 
 def audit_dataset(
@@ -12,7 +13,7 @@ def audit_dataset(
     *,
     graph_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    rows = _read_jsonl(dataset_path)
+    rows = read_jsonl(dataset_path)
     duplicate_counter = Counter(
         (
             row["design_id"],
@@ -96,14 +97,18 @@ def audit_dataset(
 
 
 def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
-    rows = _read_jsonl(sample_manifest_path)
+    rows = read_jsonl(sample_manifest_path)
     split_rows = Counter(row["split"] for row in rows)
     splits_by_design: dict[str, set[str]] = defaultdict(set)
+    splits_by_frequency: dict[float, set[str]] = defaultdict(set)
+    splits_by_family: dict[str, set[str]] = defaultdict(set)
     mapped_critical_path_cells = 0
     unmapped_critical_path_cells = 0
 
     for row in rows:
         splits_by_design[row["design_id"]].add(row["split"])
+        splits_by_frequency[float(row["target_clock_mhz"])].add(row["split"])
+        splits_by_family[row["family"]].add(row["split"])
         labels = row["labels"]
         mapped_critical_path_cells += len(labels.get("critical_path_cells", []))
         unmapped_critical_path_cells += len(
@@ -113,19 +118,45 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
     leaking_designs = sorted(
         design_id for design_id, splits in splits_by_design.items() if len(splits) > 1
     )
+    leaking_frequencies = sorted(
+        frequency for frequency, splits in splits_by_frequency.items() if len(splits) > 1
+    )
+    leaking_families = sorted(
+        family for family, splits in splits_by_family.items() if len(splits) > 1
+    )
     total_critical_path_cells = mapped_critical_path_cells + unmapped_critical_path_cells
     mapping_ratio = (
         mapped_critical_path_cells / total_critical_path_cells
         if total_critical_path_cells
         else None
     )
-    issues = ["split_leakage"] if leaking_designs else []
+    split_strategy = _single_or_mixed(row.get("split_strategy", "legacy") for row in rows)
+    graph_stage = _single_or_mixed(row.get("graph_stage", "legacy") for row in rows)
+    graph_paths = Counter(row["graph_path"] for row in rows)
+    issues = []
+    if split_strategy in {"grouped-design", "design-frequency-holdout"} and leaking_designs:
+        issues.append("design_split_leakage")
+    if split_strategy in {"frequency-holdout", "design-frequency-holdout"} and leaking_frequencies:
+        issues.append("frequency_split_leakage")
+    if split_strategy == "family-holdout" and leaking_families:
+        issues.append("family_split_leakage")
 
     return {
         "rows": len(rows),
         "designs": len(splits_by_design),
+        "families": len(splits_by_family),
+        "frequencies_mhz": sorted(splits_by_frequency),
+        "split_strategy": split_strategy,
+        "graph_stage": graph_stage,
         "split_rows": dict(sorted(split_rows.items())),
         "leaking_designs": leaking_designs,
+        "leaking_frequencies_mhz": leaking_frequencies,
+        "leaking_families": leaking_families,
+        "graph_paths": {
+            "unique": len(graph_paths),
+            "reused": sum(count > 1 for count in graph_paths.values()),
+            "max_rows_per_graph": max(graph_paths.values(), default=0),
+        },
         "critical_path_cells": {
             "mapped": mapped_critical_path_cells,
             "unmapped": unmapped_critical_path_cells,
@@ -135,17 +166,15 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
         "ready_for_training": not issues,
     }
 
-
-def _read_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    return [
-        json.loads(line)
-        for line in Path(path).read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-
-
 def _route_seed(row: dict[str, Any]) -> int | None:
     return row.get("metadata", {}).get("route_seed")
+
+
+def _single_or_mixed(values: Any) -> Any:
+    unique_values = sorted(set(values))
+    if len(unique_values) == 1:
+        return unique_values[0]
+    return "mixed"
 
 
 def _seed_variation(rows: list[dict[str, Any]]) -> dict[str, float | int | None]:

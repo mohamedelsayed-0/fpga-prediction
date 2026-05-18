@@ -104,6 +104,29 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(row["metadata"]["design"]["family"], "pipeline_chain")
         self.assertEqual(row["metadata"]["route_seed"], 9)
 
+    def test_run_openflow_corpus_rejects_manifest_rows_without_target_clock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            corpus_dir = root / "corpus"
+            design_dir = corpus_dir / "pipe_w8_s4"
+            design_dir.mkdir(parents=True)
+            (corpus_dir / "manifest.jsonl").write_text(
+                json.dumps(
+                    {
+                        "design_id": "pipe_w8_s4",
+                        "rtl_path": "pipe_w8_s4/pipe_w8_s4.sv",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(
+                ValueError,
+                "Manifest entry for design 'pipe_w8_s4' is missing target_clock_mhz",
+            ):
+                run_openflow_corpus(corpus_dir, output_path=root / "runs.jsonl")
+
     def test_run_openflow_corpus_records_failures_and_continues(self) -> None:
         specs = [
             DesignSpec("pipe_a", DesignFamily.PIPELINE_CHAIN, width=8, stages=4),

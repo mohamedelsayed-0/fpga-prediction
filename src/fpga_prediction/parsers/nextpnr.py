@@ -10,15 +10,19 @@ from fpga_prediction.models import TimingMetrics, UtilizationMetrics
 def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, dict[str, Any]]:
     report = json.loads(text)
     fmax_entries = report.get("fmax", {})
-    best_clock = next(iter(fmax_entries.values()), None)
+    limiting_clock = min(
+        fmax_entries.values(),
+        key=lambda clock: float(clock["achieved"]),
+        default=None,
+    )
 
     fmax_mhz = None
     target_clock_mhz = None
     critical_path_delay_ns = None
     wns_ns = None
-    if best_clock:
-        fmax_mhz = float(best_clock["achieved"])
-        target_clock_mhz = float(best_clock["constraint"])
+    if limiting_clock:
+        fmax_mhz = float(limiting_clock["achieved"])
+        target_clock_mhz = float(limiting_clock["constraint"])
         critical_path_delay_ns = 1000.0 / fmax_mhz
         wns_ns = (1000.0 / target_clock_mhz) - critical_path_delay_ns
 
