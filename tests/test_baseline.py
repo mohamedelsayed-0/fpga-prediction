@@ -15,7 +15,9 @@ from fpga_prediction.baseline import (
     evaluate_cross_frequency_matrix,
     evaluate_delay_aware_baseline,
     evaluate_delay_aware_cross_frequency,
+    evaluate_delay_aware_split_baseline,
     load_feature_frame,
+    load_sample_feature_frame,
 )
 
 
@@ -73,6 +75,34 @@ class BaselineTests(unittest.TestCase):
             frame = load_feature_frame(dataset_path)
 
         self.assertEqual(list(frame["design_id"]), ["complete"])
+
+    def test_load_sample_feature_frame_flattens_prepared_manifests(self) -> None:
+        row = {
+            "sample_id": "a@100p0mhz",
+            "design_id": "a",
+            "family": "demo",
+            "split": "train",
+            "target_clock_mhz": 100.0,
+            "labels": {
+                "wns_ns": 1.0,
+                "critical_path_delay_ns": 9.0,
+                "timing_met": True,
+            },
+            "global_features": {
+                "lut_count": 10,
+                "ff_count": 20,
+                "bram_count": 0,
+            },
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "samples.jsonl"
+            path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+            frame = load_sample_feature_frame(path)
+
+        self.assertEqual(list(frame["sample_id"]), ["a@100p0mhz"])
+        self.assertEqual(list(frame["split"]), ["train"])
 
     def test_evaluate_baseline_returns_grouped_metrics(self) -> None:
         frame = pd.DataFrame(
@@ -296,6 +326,36 @@ class BaselineTests(unittest.TestCase):
         )
 
         self.assertEqual(metrics["regression_target"], "critical_path_delay_ns")
+
+    def test_evaluate_delay_aware_split_baseline_uses_manifest_splits(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "split": split,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": wns,
+                    "critical_path_delay_ns": (1000.0 / freq) - wns,
+                    "timing_met": wns >= 0,
+                }
+                for design_id, split, lut, ff, rows in [
+                    ("a", "train", 10, 20, [(100.0, 1.0), (200.0, -1.0)]),
+                    ("b", "val", 30, 40, [(100.0, 0.5)]),
+                    ("c", "test", 50, 60, [(200.0, -0.5)]),
+                ]
+                for freq, wns in rows
+            ]
+        )
+
+        metrics = evaluate_delay_aware_split_baseline(frame)
+
+        self.assertEqual(metrics["regression_target"], "critical_path_delay_ns")
+        self.assertEqual(metrics["splits"]["train"]["rows"], 2)
+        self.assertEqual(metrics["splits"]["val"]["rows"], 1)
+        self.assertEqual(metrics["splits"]["test"]["rows"], 1)
 
     def test_attach_graph_features_merges_graph_summaries(self) -> None:
         frame = pd.DataFrame(

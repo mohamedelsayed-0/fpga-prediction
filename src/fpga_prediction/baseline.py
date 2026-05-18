@@ -17,6 +17,8 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import GroupKFold
 
+from .dataset import read_jsonl
+
 FEATURE_COLUMNS = [
     "target_clock_mhz",
     "lut_count",
@@ -39,11 +41,7 @@ GRAPH_FEATURE_COLUMNS = [
 
 
 def load_feature_frame(path: str | Path) -> pd.DataFrame:
-    rows = [
-        json.loads(line)
-        for line in Path(path).read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    rows = read_jsonl(path)
 
     flattened = []
     for row in rows:
@@ -64,6 +62,33 @@ def load_feature_frame(path: str | Path) -> pd.DataFrame:
 
     frame = pd.DataFrame(flattened)
     return frame.dropna(subset=FEATURE_COLUMNS + ["wns_ns", "timing_met"])
+
+
+def load_sample_feature_frame(path: str | Path) -> pd.DataFrame:
+    flattened = []
+    for row in read_jsonl(path):
+        labels = row["labels"]
+        features = row["global_features"]
+        flattened.append(
+            {
+                "sample_id": row["sample_id"],
+                "design_id": row["design_id"],
+                "family": row["family"],
+                "split": row["split"],
+                "target_clock_mhz": row["target_clock_mhz"],
+                "lut_count": features["lut_count"],
+                "ff_count": features["ff_count"],
+                "bram_count": features["bram_count"],
+                "wns_ns": labels["wns_ns"],
+                "critical_path_delay_ns": labels.get("critical_path_delay_ns"),
+                "timing_met": labels["timing_met"],
+            }
+        )
+
+    frame = pd.DataFrame(flattened)
+    return frame.dropna(
+        subset=FEATURE_COLUMNS + ["wns_ns", "critical_path_delay_ns", "timing_met"]
+    )
 
 
 def load_graph_feature_frame(path: str | Path) -> pd.DataFrame:
@@ -247,6 +272,35 @@ def evaluate_delay_aware_baseline(
     }
 
 
+def evaluate_delay_aware_split_baseline(
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    train_frame = frame[frame["split"] == "train"]
+    if train_frame.empty:
+        raise ValueError("Need at least one training sample.")
+
+    selected_features = feature_columns or FEATURE_COLUMNS
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    regressor.fit(train_frame[selected_features], train_frame["critical_path_delay_ns"])
+
+    return {
+        "rows": int(len(frame)),
+        "designs": int(frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression_target": "critical_path_delay_ns",
+        "splits": {
+            split: _evaluate_delay_aware_split(
+                regressor,
+                frame[frame["split"] == split],
+                feature_columns=selected_features,
+            )
+            for split in ("train", "val", "test")
+        },
+    }
+
+
 def train_and_evaluate(path: str | Path, *, graph_dir: str | Path | None = None) -> dict[str, Any]:
     frame = load_feature_frame(path)
     if graph_dir is None:
@@ -265,6 +319,21 @@ def train_and_evaluate_delay_aware(
         return evaluate_delay_aware_baseline(frame)
     frame = attach_graph_features(frame, graph_dir)
     return evaluate_delay_aware_baseline(
+        frame,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
+def train_and_evaluate_delay_aware_split_manifest(
+    sample_manifest_path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_sample_feature_frame(sample_manifest_path)
+    if graph_dir is None:
+        return evaluate_delay_aware_split_baseline(frame)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_delay_aware_split_baseline(
         frame,
         feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
     )
@@ -584,6 +653,31 @@ def train_and_evaluate_cross_frequency_matrix(
 
 def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:
     return {name: (mean(values) if values else None) for name, values in scores.items()}
+
+
+def _evaluate_delay_aware_split(
+    regressor: RandomForestRegressor,
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str],
+) -> dict[str, Any]:
+    if frame.empty:
+        return {"rows": 0, "mae": None, "accuracy": None, "f1": None, "roc_auc": None}
+
+    delay_pred = regressor.predict(frame[feature_columns])
+    wns_pred = _wns_from_delay(frame["target_clock_mhz"], delay_pred)
+    class_pred = wns_pred >= 0
+    class_prob = _timing_probability_from_delay(frame["target_clock_mhz"], delay_pred)
+    labels = frame["timing_met"].astype(int)
+    return {
+        "rows": int(len(frame)),
+        "mae": float(mean_absolute_error(frame["wns_ns"], wns_pred)),
+        "accuracy": float(accuracy_score(labels, class_pred)),
+        "f1": float(f1_score(labels, class_pred, zero_division=0)),
+        "roc_auc": (
+            float(roc_auc_score(labels, class_prob)) if labels.nunique() == 2 else None
+        ),
+    }
 
 
 def _positive_class_probability(

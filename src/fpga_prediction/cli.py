@@ -13,6 +13,7 @@ from fpga_prediction.baseline import (
     train_and_evaluate_cross_frequency_matrix,
     train_and_evaluate_delay_aware,
     train_and_evaluate_delay_aware_cross_frequency,
+    train_and_evaluate_delay_aware_split_manifest,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -119,6 +120,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     delay_baseline_parser.add_argument("--dataset", required=True, type=Path)
     delay_baseline_parser.add_argument("--graphs-dir", type=Path)
+
+    delay_split_baseline_parser = subparsers.add_parser(
+        "evaluate-delay-split-baseline",
+        help="Evaluate the delay-aware forest on prepared train/val/test sample splits.",
+    )
+    delay_split_baseline_parser.add_argument("--samples", required=True, type=Path)
+    delay_split_baseline_parser.add_argument("--graphs-dir", type=Path)
 
     cross_family_parser = subparsers.add_parser(
         "evaluate-cross-family",
@@ -366,6 +374,17 @@ def main() -> None:
             json.dumps(
                 train_and_evaluate_delay_aware(
                     args.dataset,
+                    graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-delay-split-baseline":
+        print(
+            json.dumps(
+                train_and_evaluate_delay_aware_split_manifest(
+                    args.samples,
                     graph_dir=args.graphs_dir,
                 ),
                 indent=2,

@@ -122,6 +122,25 @@ class CliTests(unittest.TestCase):
 
         self.assertTrue(graph_exists)
 
+    def test_evaluate_delay_split_baseline_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "evaluate-delay-split-baseline",
+                "--samples",
+                "samples.jsonl",
+                "--graphs-dir",
+                "graphs",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_delay_aware_split_manifest",
+            return_value={},
+        ) as evaluate:
+            main()
+
+        evaluate.assert_called_once_with(Path("samples.jsonl"), graph_dir=Path("graphs"))
+
 
 if __name__ == "__main__":
     unittest.main()
