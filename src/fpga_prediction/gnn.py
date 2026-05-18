@@ -14,7 +14,7 @@ from torch_geometric.nn import GINEConv, global_mean_pool
 
 from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph
 
-MODEL_VARIANTS = ("gnn", "summary-only", "hybrid")
+MODEL_VARIANTS = ("gnn", "summary-only", "hybrid", "residual-hybrid")
 
 
 @dataclass(frozen=True)
@@ -70,14 +70,31 @@ class GraphTimingNet(nn.Module):
             )
             for _ in range(message_passing_steps)
         )
+        base_readout_dim = hidden_dim + global_feature_count
+        summary_readout_dim = global_feature_count + summary_feature_count
         if model_variant == "gnn":
             readout_dim = hidden_dim + global_feature_count
         elif model_variant == "summary-only":
             readout_dim = global_feature_count + summary_feature_count
+        elif model_variant == "residual-hybrid":
+            readout_dim = None
         else:
             readout_dim = hidden_dim + global_feature_count + summary_feature_count
-        self.wns_head = nn.Linear(readout_dim, 1)
-        self.timing_head = nn.Linear(readout_dim, 1)
+        if model_variant == "residual-hybrid":
+            self.base_wns_head = nn.Linear(base_readout_dim, 1)
+            self.base_timing_head = nn.Linear(base_readout_dim, 1)
+            self.residual_wns_head = nn.Linear(summary_readout_dim, 1)
+            self.residual_timing_head = nn.Linear(summary_readout_dim, 1)
+            self.wns_gate = nn.Linear(base_readout_dim + summary_feature_count, 1)
+            self.timing_gate = nn.Linear(base_readout_dim + summary_feature_count, 1)
+            nn.init.zeros_(self.residual_wns_head.weight)
+            nn.init.zeros_(self.residual_wns_head.bias)
+            nn.init.zeros_(self.residual_timing_head.weight)
+            nn.init.zeros_(self.residual_timing_head.bias)
+        else:
+            assert readout_dim is not None
+            self.wns_head = nn.Linear(readout_dim, 1)
+            self.timing_head = nn.Linear(readout_dim, 1)
         self.critical_path_head = nn.Linear(hidden_dim, 1)
 
     def forward(
@@ -110,17 +127,30 @@ class GraphTimingNet(nn.Module):
             )
         elif graph_summary_features.ndim == 1:
             graph_summary_features = graph_summary_features.unsqueeze(0)
+        base_readout = torch.cat([graph_embedding, global_features], dim=-1)
+        summary_readout = torch.cat([global_features, graph_summary_features], dim=-1)
         if self.model_variant == "gnn":
             readout = torch.cat([graph_embedding, global_features], dim=-1)
         elif self.model_variant == "summary-only":
             readout = torch.cat([global_features, graph_summary_features], dim=-1)
+        elif self.model_variant == "residual-hybrid":
+            gate_input = torch.cat([base_readout, graph_summary_features], dim=-1)
+            wns_pred = self.base_wns_head(base_readout) + torch.sigmoid(
+                self.wns_gate(gate_input)
+            ) * self.residual_wns_head(summary_readout)
+            timing_logit = self.base_timing_head(base_readout) + torch.sigmoid(
+                self.timing_gate(gate_input)
+            ) * self.residual_timing_head(summary_readout)
         else:
             readout = torch.cat(
                 [graph_embedding, global_features, graph_summary_features],
                 dim=-1,
             )
-        wns_pred = self.wns_head(readout).squeeze(-1)
-        timing_logit = self.timing_head(readout).squeeze(-1)
+        if self.model_variant != "residual-hybrid":
+            wns_pred = self.wns_head(readout)
+            timing_logit = self.timing_head(readout)
+        wns_pred = wns_pred.squeeze(-1)
+        timing_logit = timing_logit.squeeze(-1)
         critical_path_logits = self.critical_path_head(hidden).squeeze(-1)
         if wns_pred.numel() == 1:
             return wns_pred.squeeze(0), timing_logit.squeeze(0), critical_path_logits

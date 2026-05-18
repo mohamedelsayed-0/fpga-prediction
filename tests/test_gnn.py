@@ -36,6 +36,31 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(timing_logit.ndim, 0)
         self.assertEqual(tuple(critical_path_logits.shape), (2,))
 
+    def test_residual_hybrid_model_emits_outputs(self) -> None:
+        model = GraphTimingNet(
+            node_feature_count=2,
+            edge_feature_count=1,
+            global_feature_count=5,
+            summary_feature_count=10,
+            hidden_dim=4,
+            message_passing_steps=1,
+            model_variant="residual-hybrid",
+        )
+
+        import torch
+
+        wns_pred, timing_logit, critical_path_logits = model(
+            torch.tensor([[1.0, 0.0], [0.0, 1.0]]),
+            torch.tensor([[0], [1]]),
+            torch.tensor([[1.0]]),
+            torch.tensor([100.0, 1.0, 2.0, 0.0, 0.0]),
+            torch.arange(10, dtype=torch.float32),
+        )
+
+        self.assertEqual(wns_pred.ndim, 0)
+        self.assertEqual(timing_logit.ndim, 0)
+        self.assertEqual(tuple(critical_path_logits.shape), (2,))
+
     def test_train_and_evaluate_gnn_reads_manifest_splits(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -186,13 +211,16 @@ class GnnTests(unittest.TestCase):
 
             metrics = train_and_evaluate_gnn_ablation(
                 manifest_path,
-                variants=["summary-only", "hybrid"],
+                variants=["summary-only", "hybrid", "residual-hybrid"],
                 hidden_dim=4,
                 message_passing_steps=1,
                 epochs=1,
             )
 
-        self.assertEqual(set(metrics["variants"]), {"summary-only", "hybrid"})
+        self.assertEqual(
+            set(metrics["variants"]),
+            {"summary-only", "hybrid", "residual-hybrid"},
+        )
         self.assertEqual(metrics["variants"]["hybrid"]["model_variant"], "hybrid")
 
 

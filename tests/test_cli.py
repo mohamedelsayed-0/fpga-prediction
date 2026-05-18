@@ -152,6 +152,7 @@ class CliTests(unittest.TestCase):
                 "--variants",
                 "summary-only",
                 "hybrid",
+                "residual-hybrid",
             ],
         ), patch(
             "fpga_prediction.cli.train_and_evaluate_gnn_ablation",
@@ -161,7 +162,7 @@ class CliTests(unittest.TestCase):
 
         evaluate.assert_called_once_with(
             Path("samples.jsonl"),
-            variants=["summary-only", "hybrid"],
+            variants=["summary-only", "hybrid", "residual-hybrid"],
             hidden_dim=32,
             message_passing_steps=2,
             epochs=20,

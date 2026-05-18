@@ -286,7 +286,7 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_parser.add_argument("--regression-target", choices=["wns", "delay"], default="wns")
     gnn_parser.add_argument(
         "--model-variant",
-        choices=["gnn", "summary-only", "hybrid"],
+        choices=["gnn", "summary-only", "hybrid", "residual-hybrid"],
         default="gnn",
     )
     gnn_parser.add_argument("--patience", type=int)
@@ -300,7 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_ablation_parser.add_argument(
         "--variants",
         nargs="+",
-        choices=["gnn", "summary-only", "hybrid"],
+        choices=["gnn", "summary-only", "hybrid", "residual-hybrid"],
     )
     gnn_ablation_parser.add_argument("--epochs", type=int, default=20)
     gnn_ablation_parser.add_argument("--hidden-dim", type=int, default=32)
@@ -352,7 +352,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gnn_cross_frequency_parser.add_argument(
         "--model-variant",
-        choices=["gnn", "summary-only", "hybrid"],
+        choices=["gnn", "summary-only", "hybrid", "residual-hybrid"],
         default="gnn",
     )
     gnn_cross_frequency_parser.add_argument("--patience", type=int)
