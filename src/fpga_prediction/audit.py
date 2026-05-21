@@ -8,6 +8,8 @@ from typing import Any
 from .dataset import read_jsonl
 from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph
 
+ROUTING_LABELS = ("congestion_score", "routing_overflow", "wire_utilization")
+
 
 def audit_dataset(
     dataset_path: str | Path,
@@ -34,6 +36,10 @@ def audit_dataset(
     label_balance = Counter(str(row["timing"]["timing_met"]) for row in rows)
     route_seed_rows = Counter(str(_route_seed(row)) for row in rows)
     seed_variation = _seed_variation(rows)
+    routing_label_rows = _routing_label_rows(
+        row.get("routing", {})
+        for row in rows
+    )
 
     frequency_rows: dict[float, dict[str, int]] = defaultdict(
         lambda: {"rows": 0, "pass": 0, "fail": 0}
@@ -87,6 +93,7 @@ def audit_dataset(
         "label_balance": dict(sorted(label_balance.items())),
         "route_seed_rows": dict(sorted(route_seed_rows.items())),
         "seed_variation": seed_variation,
+        "routing_label_rows": routing_label_rows,
         "frequency_rows": {
             str(freq): counts for freq, counts in sorted(frequency_rows.items())
         },
@@ -105,6 +112,7 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
     splits_by_family: dict[str, set[str]] = defaultdict(set)
     mapped_critical_path_cells = 0
     unmapped_critical_path_cells = 0
+    routing_label_rows = _routing_label_rows(row["labels"] for row in rows)
 
     for row in rows:
         splits_by_design[row["design_id"]].add(row["split"])
@@ -163,6 +171,7 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
             "unmapped": unmapped_critical_path_cells,
             "mapping_ratio": mapping_ratio,
         },
+        "routing_label_rows": routing_label_rows,
         "issues": issues,
         "ready_for_training": not issues,
     }
@@ -207,6 +216,15 @@ def audit_graph_summary_features(sample_manifest_path: str | Path) -> dict[str, 
 
 def _route_seed(row: dict[str, Any]) -> int | None:
     return row.get("metadata", {}).get("route_seed")
+
+
+def _routing_label_rows(rows: Any) -> dict[str, int]:
+    counters = {label: 0 for label in ROUTING_LABELS}
+    for row in rows:
+        for label in ROUTING_LABELS:
+            if row.get(label) is not None:
+                counters[label] += 1
+    return counters
 
 
 def _graph_summary_features(

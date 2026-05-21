@@ -17,6 +17,11 @@ class AuditTests(unittest.TestCase):
             "target_clock_mhz": 200.0,
             "metadata": {"design": {"family": "pipeline_chain"}},
             "timing": {"wns_ns": 1.0, "timing_met": True},
+            "routing": {
+                "congestion_score": 0.25,
+                "routing_overflow": 0.0,
+                "wire_utilization": None,
+            },
         }
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -32,6 +37,8 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(audit["ready_for_graph_training"])
         self.assertEqual(audit["family_rows"]["pipeline_chain"]["designs"], 1)
         self.assertEqual(audit["graph_coverage"]["available"], 1)
+        self.assertEqual(audit["routing_label_rows"]["congestion_score"], 1)
+        self.assertEqual(audit["routing_label_rows"]["wire_utilization"], 0)
 
     def test_audit_graph_samples_reports_mapping_and_split_safety(self) -> None:
         rows = [
@@ -46,6 +53,8 @@ class AuditTests(unittest.TestCase):
                 "labels": {
                     "critical_path_cells": ["n1"],
                     "critical_path_unmapped_cells": ["n2"],
+                    "congestion_score": 0.1,
+                    "routing_overflow": 0.0,
                 },
             },
             {
@@ -59,6 +68,8 @@ class AuditTests(unittest.TestCase):
                 "labels": {
                     "critical_path_cells": ["n3"],
                     "critical_path_unmapped_cells": [],
+                    "congestion_score": None,
+                    "routing_overflow": 2.0,
                 },
             },
         ]
@@ -77,6 +88,8 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(audit["graph_stage"], "pre-route")
         self.assertEqual(audit["critical_path_cells"]["mapped"], 2)
         self.assertEqual(audit["critical_path_cells"]["mapping_ratio"], 2 / 3)
+        self.assertEqual(audit["routing_label_rows"]["congestion_score"], 1)
+        self.assertEqual(audit["routing_label_rows"]["routing_overflow"], 2)
 
     def test_audit_graph_samples_allows_frequency_holdout_design_overlap(self) -> None:
         rows = [
