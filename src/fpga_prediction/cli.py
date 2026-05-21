@@ -10,6 +10,7 @@ from fpga_prediction.audit import (
     audit_graph_summary_features,
 )
 from fpga_prediction.baseline import (
+    predict_delay_baseline,
     train_and_evaluate,
     train_and_evaluate_cross_family,
     train_and_evaluate_cross_family_matrix,
@@ -20,6 +21,7 @@ from fpga_prediction.baseline import (
     train_and_evaluate_delay_aware_split_manifest,
     train_and_evaluate_routing_pressure,
     train_and_evaluate_routing_pressure_split_manifest,
+    train_delay_baseline_model,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -130,6 +132,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     delay_baseline_parser.add_argument("--dataset", required=True, type=Path)
     delay_baseline_parser.add_argument("--graphs-dir", type=Path)
+    delay_baseline_parser.add_argument("--model-output", type=Path)
+
+    predict_delay_baseline_parser = subparsers.add_parser(
+        "predict-delay-baseline",
+        help="Load a saved delay baseline and predict one design point.",
+    )
+    predict_delay_baseline_parser.add_argument("--model", required=True, type=Path)
+    predict_delay_baseline_parser.add_argument(
+        "--target-clock-mhz",
+        required=True,
+        type=float,
+    )
+    predict_delay_baseline_parser.add_argument("--lut-count", required=True, type=float)
+    predict_delay_baseline_parser.add_argument("--ff-count", required=True, type=float)
+    predict_delay_baseline_parser.add_argument("--bram-count", type=float, default=0.0)
+    predict_delay_baseline_parser.add_argument("--graph", type=Path)
 
     delay_split_baseline_parser = subparsers.add_parser(
         "evaluate-delay-split-baseline",
@@ -488,11 +506,39 @@ def main() -> None:
             )
         )
     elif args.command == "train-delay-baseline":
+        if args.model_output is not None:
+            print(
+                json.dumps(
+                    train_delay_baseline_model(
+                        args.dataset,
+                        graph_dir=args.graphs_dir,
+                        model_output_path=args.model_output,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return
         print(
             json.dumps(
                 train_and_evaluate_delay_aware(
                     args.dataset,
                     graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "predict-delay-baseline":
+        print(
+            json.dumps(
+                predict_delay_baseline(
+                    args.model,
+                    target_clock_mhz=args.target_clock_mhz,
+                    lut_count=args.lut_count,
+                    ff_count=args.ff_count,
+                    bram_count=args.bram_count,
+                    graph_path=args.graph,
                 ),
                 indent=2,
                 sort_keys=True,

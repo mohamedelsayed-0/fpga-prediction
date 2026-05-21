@@ -20,6 +20,8 @@ from fpga_prediction.baseline import (
     evaluate_routing_split_baseline,
     load_feature_frame,
     load_sample_feature_frame,
+    predict_delay_baseline,
+    train_delay_baseline_model,
 )
 
 
@@ -35,6 +37,7 @@ def make_row(
         "target_clock_mhz": target_clock_mhz,
         "timing": {
             "wns_ns": wns_ns,
+            "critical_path_delay_ns": (1000.0 / target_clock_mhz) - wns_ns,
             "timing_met": wns_ns >= 0,
         },
         "utilization": {
@@ -369,6 +372,39 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
         self.assertEqual(metrics["splits"]["test"]["rows"], 1)
+
+    def test_train_delay_baseline_model_saves_predictable_bundle(self) -> None:
+        rows = [
+            make_row("a", 100.0, 1.0),
+            make_row("a", 200.0, -1.0),
+            make_row("b", 100.0, 0.5),
+            make_row("b", 200.0, -0.5),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset_path = Path(tmpdir) / "runs.jsonl"
+            model_path = Path(tmpdir) / "delay-baseline.pkl"
+            dataset_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            training = train_delay_baseline_model(
+                dataset_path,
+                model_output_path=model_path,
+            )
+            prediction = predict_delay_baseline(
+                model_path,
+                target_clock_mhz=150.0,
+                lut_count=10,
+                ff_count=20,
+            )
+            model_exists = model_path.exists()
+
+        self.assertTrue(model_exists)
+        self.assertEqual(training["regression_target"], "critical_path_delay_ns")
+        self.assertEqual(prediction["model_kind"], "delay-aware-random-forest")
+        self.assertIn("predicted_wns_ns", prediction)
 
     def test_evaluate_routing_baseline_predicts_routing_pressure(self) -> None:
         frame = pd.DataFrame(

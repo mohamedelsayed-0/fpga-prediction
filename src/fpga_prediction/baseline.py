@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 from pathlib import Path
 from statistics import mean
 from typing import Any
@@ -43,6 +44,8 @@ ROUTING_TARGET_COLUMNS = [
     "routing_overflow",
     "wire_utilization",
 ]
+BASELINE_MODEL_VERSION = 1
+DELAY_BASELINE_KIND = "delay-aware-random-forest"
 
 
 def load_feature_frame(path: str | Path) -> pd.DataFrame:
@@ -105,36 +108,7 @@ def load_sample_feature_frame(path: str | Path) -> pd.DataFrame:
 def load_graph_feature_frame(path: str | Path) -> pd.DataFrame:
     rows = []
     for graph_path in Path(path).glob("*.json"):
-        graph = json.loads(graph_path.read_text(encoding="utf-8"))
-        nodes = graph["nodes"]
-        edges = graph["edges"]
-        node_count = len(nodes)
-        x_coords = [node.get("bel_x", 0) for node in nodes]
-        y_coords = [node.get("bel_y", 0) for node in nodes]
-        edge_distances = [edge.get("manhattan_distance", 0) for edge in edges]
-        rows.append(
-            {
-                "sample_id": graph_path.stem if "@" in graph_path.stem else None,
-                "design_id": graph["design_id"],
-                "node_count": node_count,
-                "edge_count": len(edges),
-                "mean_fanin": (
-                    sum(node["fanin"] for node in nodes) / node_count if node_count else 0.0
-                ),
-                "mean_fanout": (
-                    sum(node["fanout"] for node in nodes) / node_count if node_count else 0.0
-                ),
-                "lut_nodes": sum(_is_lut_node(node) for node in nodes),
-                "ff_nodes": sum(_is_ff_node(node) for node in nodes),
-                "carry_nodes": sum(_has_carry_node(node) for node in nodes),
-                "mean_edge_distance": (
-                    sum(edge_distances) / len(edge_distances) if edge_distances else 0.0
-                ),
-                "max_edge_distance": max(edge_distances) if edge_distances else 0.0,
-                "placement_span_x": max(x_coords) - min(x_coords) if x_coords else 0.0,
-                "placement_span_y": max(y_coords) - min(y_coords) if y_coords else 0.0,
-            }
-        )
+        rows.append(_graph_feature_row(graph_path))
     return pd.DataFrame(rows)
 
 
@@ -416,6 +390,94 @@ def train_and_evaluate_delay_aware(
         frame,
         feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
     )
+
+
+def train_delay_baseline_model(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+    model_output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path).dropna(subset=["critical_path_delay_ns"])
+    if frame.empty:
+        raise ValueError("Need at least one row with critical_path_delay_ns.")
+
+    selected_features = FEATURE_COLUMNS
+    if graph_dir is not None:
+        frame = attach_graph_features(frame, graph_dir)
+        selected_features = FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS
+    if frame.empty:
+        raise ValueError("No rows remained after attaching graph features.")
+
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    regressor.fit(frame[selected_features], frame["critical_path_delay_ns"])
+
+    bundle = {
+        "kind": DELAY_BASELINE_KIND,
+        "version": BASELINE_MODEL_VERSION,
+        "feature_columns": selected_features,
+        "regressor": regressor,
+    }
+    if model_output_path is not None:
+        _write_baseline_model_bundle(model_output_path, bundle)
+
+    delay_pred = regressor.predict(frame[selected_features])
+    wns_pred = _wns_from_delay(frame["target_clock_mhz"], delay_pred)
+    labels = frame["timing_met"].astype(int)
+    class_pred = wns_pred >= 0
+    return {
+        "rows": int(len(frame)),
+        "designs": int(frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression_target": "critical_path_delay_ns",
+        "model_output": str(model_output_path) if model_output_path is not None else None,
+        "training": {
+            "delay_mae": float(
+                mean_absolute_error(frame["critical_path_delay_ns"], delay_pred)
+            ),
+            "wns_mae": float(mean_absolute_error(frame["wns_ns"], wns_pred)),
+            "accuracy": float(accuracy_score(labels, class_pred)),
+            "f1": float(f1_score(labels, class_pred, zero_division=0)),
+            "roc_auc": (
+                float(roc_auc_score(labels, wns_pred)) if labels.nunique() == 2 else None
+            ),
+        },
+    }
+
+
+def predict_delay_baseline(
+    model_path: str | Path,
+    *,
+    target_clock_mhz: float,
+    lut_count: float,
+    ff_count: float,
+    bram_count: float = 0.0,
+    graph_path: str | Path | None = None,
+) -> dict[str, Any]:
+    bundle = _read_baseline_model_bundle(model_path)
+    if bundle.get("kind") != DELAY_BASELINE_KIND:
+        raise ValueError(
+            f"Expected {DELAY_BASELINE_KIND} model, got {bundle.get('kind')!r}."
+        )
+
+    feature_frame = _prediction_feature_frame(
+        bundle["feature_columns"],
+        target_clock_mhz=target_clock_mhz,
+        lut_count=lut_count,
+        ff_count=ff_count,
+        bram_count=bram_count,
+        graph_path=graph_path,
+    )
+    delay_ns = float(bundle["regressor"].predict(feature_frame)[0])
+    wns_ns = float((1000.0 / target_clock_mhz) - delay_ns)
+    return {
+        "model_kind": bundle["kind"],
+        "features": bundle["feature_columns"],
+        "target_clock_mhz": float(target_clock_mhz),
+        "predicted_critical_path_delay_ns": delay_ns,
+        "predicted_wns_ns": wns_ns,
+        "predicted_timing_met": wns_ns >= 0.0,
+    }
 
 
 def train_and_evaluate_delay_aware_split_manifest(
@@ -781,6 +843,89 @@ def train_and_evaluate_cross_frequency_matrix(
 
 def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:
     return {name: (mean(values) if values else None) for name, values in scores.items()}
+
+
+def _graph_feature_row(graph_path: str | Path) -> dict[str, Any]:
+    path = Path(graph_path)
+    graph = json.loads(path.read_text(encoding="utf-8"))
+    nodes = graph["nodes"]
+    edges = graph["edges"]
+    node_count = len(nodes)
+    x_coords = [node.get("bel_x", 0) for node in nodes]
+    y_coords = [node.get("bel_y", 0) for node in nodes]
+    edge_distances = [edge.get("manhattan_distance", 0) for edge in edges]
+    return {
+        "sample_id": path.stem if "@" in path.stem else None,
+        "design_id": graph["design_id"],
+        "node_count": node_count,
+        "edge_count": len(edges),
+        "mean_fanin": (
+            sum(node["fanin"] for node in nodes) / node_count if node_count else 0.0
+        ),
+        "mean_fanout": (
+            sum(node["fanout"] for node in nodes) / node_count if node_count else 0.0
+        ),
+        "lut_nodes": sum(_is_lut_node(node) for node in nodes),
+        "ff_nodes": sum(_is_ff_node(node) for node in nodes),
+        "carry_nodes": sum(_has_carry_node(node) for node in nodes),
+        "mean_edge_distance": (
+            sum(edge_distances) / len(edge_distances) if edge_distances else 0.0
+        ),
+        "max_edge_distance": max(edge_distances) if edge_distances else 0.0,
+        "placement_span_x": max(x_coords) - min(x_coords) if x_coords else 0.0,
+        "placement_span_y": max(y_coords) - min(y_coords) if y_coords else 0.0,
+    }
+
+
+def _write_baseline_model_bundle(path: str | Path, bundle: dict[str, Any]) -> None:
+    output_path = Path(path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("wb") as handle:
+        pickle.dump(bundle, handle)
+
+
+def _read_baseline_model_bundle(path: str | Path) -> dict[str, Any]:
+    with Path(path).open("rb") as handle:
+        bundle = pickle.load(handle)
+    if bundle.get("version") != BASELINE_MODEL_VERSION:
+        raise ValueError(
+            f"Unsupported baseline model version {bundle.get('version')!r}; "
+            f"expected {BASELINE_MODEL_VERSION}."
+        )
+    return bundle
+
+
+def _prediction_feature_frame(
+    feature_columns: list[str],
+    *,
+    target_clock_mhz: float,
+    lut_count: float,
+    ff_count: float,
+    bram_count: float,
+    graph_path: str | Path | None,
+) -> pd.DataFrame:
+    values: dict[str, float] = {
+        "target_clock_mhz": float(target_clock_mhz),
+        "lut_count": float(lut_count),
+        "ff_count": float(ff_count),
+        "bram_count": float(bram_count),
+    }
+    if graph_path is not None:
+        values.update(
+            {
+                name: float(value)
+                for name, value in _graph_feature_row(graph_path).items()
+                if name in GRAPH_FEATURE_COLUMNS
+            }
+        )
+
+    missing = [name for name in feature_columns if name not in values]
+    if missing:
+        raise ValueError(
+            "Model requires graph features; pass --graph with a raw graph JSON file. "
+            f"Missing: {', '.join(missing)}"
+        )
+    return pd.DataFrame([{name: values[name] for name in feature_columns}])
 
 
 def _evaluate_delay_aware_split(
