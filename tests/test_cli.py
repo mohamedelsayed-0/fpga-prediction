@@ -173,6 +173,42 @@ class CliTests(unittest.TestCase):
             seed=0,
         )
 
+    def test_evaluate_gnn_multiseed_ablation_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "evaluate-gnn-multiseed-ablation",
+                "--samples",
+                "samples.jsonl",
+                "--variants",
+                "hybrid",
+                "residual-hybrid",
+                "--seeds",
+                "0",
+                "1",
+                "--regression-target",
+                "delay",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_gnn_multiseed_ablation",
+            return_value={},
+        ) as evaluate:
+            main()
+
+        evaluate.assert_called_once_with(
+            Path("samples.jsonl"),
+            variants=["hybrid", "residual-hybrid"],
+            seeds=[0, 1],
+            hidden_dim=32,
+            message_passing_steps=2,
+            epochs=20,
+            learning_rate=1e-3,
+            critical_path_loss_weight=0.1,
+            regression_target="delay",
+            patience=None,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

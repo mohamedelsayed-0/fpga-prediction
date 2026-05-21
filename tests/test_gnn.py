@@ -10,6 +10,7 @@ from fpga_prediction.gnn import (
     train_and_evaluate_gnn,
     train_and_evaluate_gnn_ablation,
     train_and_evaluate_gnn_cross_frequency,
+    train_and_evaluate_gnn_multiseed_ablation,
 )
 
 
@@ -222,6 +223,54 @@ class GnnTests(unittest.TestCase):
             {"summary-only", "hybrid", "residual-hybrid"},
         )
         self.assertEqual(metrics["variants"]["hybrid"]["model_variant"], "hybrid")
+
+    def test_train_and_evaluate_gnn_multiseed_ablation_summarizes_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(
+                        {
+                            "design_id": design_id,
+                            "node_features": [[1, 0, 0, 0, 0, 0, 1, 0]],
+                            "edge_index": [[], []],
+                            "edge_features": [],
+                            "node_ids": ["n0"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            rows = [
+                _sample_row("a", "train", 100.0, 1.0),
+                _sample_row("b", "val", 100.0, 0.5),
+                _sample_row("c", "test", 200.0, -0.5),
+            ]
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            metrics = train_and_evaluate_gnn_multiseed_ablation(
+                manifest_path,
+                variants=["summary-only"],
+                seeds=[0, 1],
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+            )
+
+        variant = metrics["variants"]["summary-only"]
+        self.assertEqual(metrics["seeds"], [0, 1])
+        self.assertEqual(set(variant["runs"]), {"0", "1"})
+        self.assertEqual(variant["summary"]["splits"]["test"]["rows"], 1)
+        self.assertIn("mean", variant["summary"]["splits"]["test"]["mae"])
+
+    def test_train_and_evaluate_gnn_multiseed_ablation_rejects_empty_seeds(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Need at least one seed"):
+            train_and_evaluate_gnn_multiseed_ablation("samples.jsonl", seeds=[])
 
 
 def _sample_row(design_id: str, split: str, target_clock_mhz: float, wns_ns: float) -> dict:

@@ -35,6 +35,7 @@ from fpga_prediction.gnn import (
     train_and_evaluate_gnn,
     train_and_evaluate_gnn_ablation,
     train_and_evaluate_gnn_cross_frequency,
+    train_and_evaluate_gnn_multiseed_ablation,
 )
 from fpga_prediction.ingest import build_run_record
 from fpga_prediction.runner import (
@@ -315,6 +316,29 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_ablation_parser.add_argument("--patience", type=int)
     gnn_ablation_parser.add_argument("--seed", type=int, default=0)
 
+    gnn_multiseed_parser = subparsers.add_parser(
+        "evaluate-gnn-multiseed-ablation",
+        help="Compare GNN readout variants across multiple random seeds.",
+    )
+    gnn_multiseed_parser.add_argument("--samples", required=True, type=Path)
+    gnn_multiseed_parser.add_argument(
+        "--variants",
+        nargs="+",
+        choices=["gnn", "summary-only", "hybrid", "residual-hybrid"],
+    )
+    gnn_multiseed_parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
+    gnn_multiseed_parser.add_argument("--epochs", type=int, default=20)
+    gnn_multiseed_parser.add_argument("--hidden-dim", type=int, default=32)
+    gnn_multiseed_parser.add_argument("--message-passing-steps", type=int, default=2)
+    gnn_multiseed_parser.add_argument("--learning-rate", type=float, default=1e-3)
+    gnn_multiseed_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
+    gnn_multiseed_parser.add_argument(
+        "--regression-target",
+        choices=["wns", "delay"],
+        default="wns",
+    )
+    gnn_multiseed_parser.add_argument("--patience", type=int)
+
     gnn_cross_frequency_parser = subparsers.add_parser(
         "evaluate-gnn-cross-frequency",
         help="Train the GNN on one set of clocks and evaluate on another.",
@@ -587,6 +611,25 @@ def main() -> None:
                     regression_target=args.regression_target,
                     patience=args.patience,
                     seed=args.seed,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-gnn-multiseed-ablation":
+        print(
+            json.dumps(
+                train_and_evaluate_gnn_multiseed_ablation(
+                    args.samples,
+                    variants=args.variants,
+                    seeds=args.seeds,
+                    hidden_dim=args.hidden_dim,
+                    message_passing_steps=args.message_passing_steps,
+                    epochs=args.epochs,
+                    learning_rate=args.learning_rate,
+                    critical_path_loss_weight=args.critical_path_loss_weight,
+                    regression_target=args.regression_target,
+                    patience=args.patience,
                 ),
                 indent=2,
                 sort_keys=True,

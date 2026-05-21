@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from statistics import mean
+from statistics import mean, stdev
 from typing import Any
 
 import torch
@@ -647,4 +647,105 @@ def train_and_evaluate_gnn_ablation(
             )
             for variant in selected_variants
         }
+    }
+
+
+def train_and_evaluate_gnn_multiseed_ablation(
+    sample_manifest_path: str | Path,
+    *,
+    variants: list[str] | None = None,
+    seeds: list[int] | None = None,
+    hidden_dim: int = 32,
+    message_passing_steps: int = 2,
+    epochs: int = 20,
+    learning_rate: float = 1e-3,
+    critical_path_loss_weight: float = 0.1,
+    regression_target: str = "wns",
+    patience: int | None = None,
+) -> dict[str, Any]:
+    selected_variants = list(MODEL_VARIANTS) if variants is None else variants
+    selected_seeds = [0, 1, 2] if seeds is None else seeds
+    if not selected_seeds:
+        raise ValueError("Need at least one seed.")
+    for variant in selected_variants:
+        _validate_model_variant(variant)
+
+    variant_results = {}
+    for variant in selected_variants:
+        runs = {
+            str(seed): train_and_evaluate_gnn(
+                sample_manifest_path,
+                hidden_dim=hidden_dim,
+                message_passing_steps=message_passing_steps,
+                epochs=epochs,
+                learning_rate=learning_rate,
+                critical_path_loss_weight=critical_path_loss_weight,
+                regression_target=regression_target,
+                model_variant=variant,
+                patience=patience,
+                seed=seed,
+            )
+            for seed in selected_seeds
+        }
+        variant_results[variant] = {
+            "runs": runs,
+            "summary": _summarize_seeded_gnn_runs(runs.values()),
+        }
+
+    return {
+        "seeds": selected_seeds,
+        "variants": variant_results,
+    }
+
+
+def _summarize_seeded_gnn_runs(runs: Any) -> dict[str, Any]:
+    run_list = list(runs)
+    split_names = sorted(
+        {split for run in run_list for split in run.get("splits", {})}
+    )
+    return {
+        "splits": {
+            split: {
+                "rows": _consistent_rows(
+                    run["splits"][split]["rows"]
+                    for run in run_list
+                    if split in run["splits"]
+                ),
+                "mae": _metric_mean_std(
+                    run["splits"][split]["mae"]
+                    for run in run_list
+                    if split in run["splits"]
+                ),
+                "accuracy": _metric_mean_std(
+                    run["splits"][split]["accuracy"]
+                    for run in run_list
+                    if split in run["splits"]
+                ),
+                "critical_path_f1": _metric_mean_std(
+                    run["splits"][split]["critical_path_f1"]
+                    for run in run_list
+                    if split in run["splits"]
+                ),
+            }
+            for split in split_names
+        }
+    }
+
+
+def _consistent_rows(values: Any) -> int | list[int] | None:
+    rows = sorted({int(value) for value in values})
+    if not rows:
+        return None
+    if len(rows) == 1:
+        return rows[0]
+    return rows
+
+
+def _metric_mean_std(values: Any) -> dict[str, float | None]:
+    numeric_values = [float(value) for value in values if value is not None]
+    if not numeric_values:
+        return {"mean": None, "std": None}
+    return {
+        "mean": mean(numeric_values),
+        "std": stdev(numeric_values) if len(numeric_values) > 1 else 0.0,
     }
