@@ -18,6 +18,8 @@ from fpga_prediction.baseline import (
     train_and_evaluate_delay_aware,
     train_and_evaluate_delay_aware_cross_frequency,
     train_and_evaluate_delay_aware_split_manifest,
+    train_and_evaluate_routing_pressure,
+    train_and_evaluate_routing_pressure_split_manifest,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -135,6 +137,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     delay_split_baseline_parser.add_argument("--samples", required=True, type=Path)
     delay_split_baseline_parser.add_argument("--graphs-dir", type=Path)
+
+    routing_baseline_parser = subparsers.add_parser(
+        "train-routing-baseline",
+        help="Evaluate a routing-pressure baseline from parsed nextpnr routing metrics.",
+    )
+    routing_baseline_parser.add_argument("--dataset", required=True, type=Path)
+    routing_baseline_parser.add_argument("--graphs-dir", type=Path)
+    routing_baseline_parser.add_argument(
+        "--target",
+        choices=["congestion_score", "routing_overflow", "wire_utilization"],
+        default="congestion_score",
+    )
+
+    routing_split_baseline_parser = subparsers.add_parser(
+        "evaluate-routing-split-baseline",
+        help="Evaluate routing-pressure prediction on prepared graph sample splits.",
+    )
+    routing_split_baseline_parser.add_argument("--samples", required=True, type=Path)
+    routing_split_baseline_parser.add_argument("--graphs-dir", type=Path)
+    routing_split_baseline_parser.add_argument(
+        "--target",
+        choices=["congestion_score", "routing_overflow", "wire_utilization"],
+        default="congestion_score",
+    )
 
     cross_family_parser = subparsers.add_parser(
         "evaluate-cross-family",
@@ -478,6 +504,30 @@ def main() -> None:
                 train_and_evaluate_delay_aware_split_manifest(
                     args.samples,
                     graph_dir=args.graphs_dir,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "train-routing-baseline":
+        print(
+            json.dumps(
+                train_and_evaluate_routing_pressure(
+                    args.dataset,
+                    graph_dir=args.graphs_dir,
+                    target=args.target,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "evaluate-routing-split-baseline":
+        print(
+            json.dumps(
+                train_and_evaluate_routing_pressure_split_manifest(
+                    args.samples,
+                    graph_dir=args.graphs_dir,
+                    target=args.target,
                 ),
                 indent=2,
                 sort_keys=True,

@@ -141,6 +141,54 @@ class CliTests(unittest.TestCase):
 
         evaluate.assert_called_once_with(Path("samples.jsonl"), graph_dir=Path("graphs"))
 
+    def test_train_routing_baseline_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "train-routing-baseline",
+                "--dataset",
+                "runs.jsonl",
+                "--graphs-dir",
+                "graphs",
+                "--target",
+                "wire_utilization",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_routing_pressure",
+            return_value={},
+        ) as evaluate:
+            main()
+
+        evaluate.assert_called_once_with(
+            Path("runs.jsonl"),
+            graph_dir=Path("graphs"),
+            target="wire_utilization",
+        )
+
+    def test_evaluate_routing_split_baseline_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "evaluate-routing-split-baseline",
+                "--samples",
+                "samples.jsonl",
+                "--target",
+                "routing_overflow",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_routing_pressure_split_manifest",
+            return_value={},
+        ) as evaluate:
+            main()
+
+        evaluate.assert_called_once_with(
+            Path("samples.jsonl"),
+            graph_dir=None,
+            target="routing_overflow",
+        )
+
     def test_evaluate_gnn_ablation_command_dispatches(self) -> None:
         with patch(
             "sys.argv",

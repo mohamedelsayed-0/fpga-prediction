@@ -67,6 +67,7 @@ def write_graph_sample_manifest(
             )
             if split is None:
                 continue
+            routing = row.get("routing", {})
             sample = {
                 "sample_id": sample_id,
                 "design_id": design_id,
@@ -81,6 +82,9 @@ def write_graph_sample_manifest(
                     "wns_ns": timing["wns_ns"],
                     "critical_path_delay_ns": timing.get("critical_path_delay_ns"),
                     "timing_met": timing["timing_met"],
+                    "congestion_score": routing.get("congestion_score"),
+                    "routing_overflow": routing.get("routing_overflow"),
+                    "wire_utilization": routing.get("wire_utilization"),
                     "critical_path_cells": mapped_critical_path_cells,
                     "critical_path_unmapped_cells": unmapped_critical_path_cells,
                 },

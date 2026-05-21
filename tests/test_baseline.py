@@ -16,6 +16,8 @@ from fpga_prediction.baseline import (
     evaluate_delay_aware_baseline,
     evaluate_delay_aware_cross_frequency,
     evaluate_delay_aware_split_baseline,
+    evaluate_routing_baseline,
+    evaluate_routing_split_baseline,
     load_feature_frame,
     load_sample_feature_frame,
 )
@@ -28,7 +30,7 @@ def make_row(
     *,
     family: str | None = None,
 ) -> dict:
-    return {
+    row = {
         "design_id": design_id,
         "target_clock_mhz": target_clock_mhz,
         "timing": {
@@ -42,6 +44,12 @@ def make_row(
         },
         "metadata": {"design": {"family": family}} if family else {},
     }
+    row["routing"] = {
+        "congestion_score": 0.01 * abs(wns_ns),
+        "routing_overflow": max(0.0, -wns_ns),
+        "wire_utilization": 0.1 + (target_clock_mhz / 1000.0),
+    }
+    return row
 
 
 class BaselineTests(unittest.TestCase):
@@ -58,6 +66,7 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(list(frame["design_id"]), ["a"])
         self.assertTrue(frame["family"].isna().all())
         self.assertEqual(frame.iloc[0]["lut_count"], 10)
+        self.assertEqual(frame.iloc[0]["congestion_score"], 0.01)
         self.assertTrue(frame.iloc[0]["timing_met"])
 
     def test_load_feature_frame_drops_rows_with_missing_feature_values(self) -> None:
@@ -87,6 +96,9 @@ class BaselineTests(unittest.TestCase):
                 "wns_ns": 1.0,
                 "critical_path_delay_ns": 9.0,
                 "timing_met": True,
+                "congestion_score": 0.25,
+                "routing_overflow": 0.0,
+                "wire_utilization": 0.5,
             },
             "global_features": {
                 "lut_count": 10,
@@ -103,6 +115,7 @@ class BaselineTests(unittest.TestCase):
 
         self.assertEqual(list(frame["sample_id"]), ["a@100p0mhz"])
         self.assertEqual(list(frame["split"]), ["train"])
+        self.assertEqual(frame.iloc[0]["congestion_score"], 0.25)
 
     def test_evaluate_baseline_returns_grouped_metrics(self) -> None:
         frame = pd.DataFrame(
@@ -353,6 +366,66 @@ class BaselineTests(unittest.TestCase):
         metrics = evaluate_delay_aware_split_baseline(frame)
 
         self.assertEqual(metrics["regression_target"], "critical_path_delay_ns")
+        self.assertEqual(metrics["splits"]["train"]["rows"], 2)
+        self.assertEqual(metrics["splits"]["val"]["rows"], 1)
+        self.assertEqual(metrics["splits"]["test"]["rows"], 1)
+
+    def test_evaluate_routing_baseline_predicts_routing_pressure(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "wns_ns": 1.0,
+                    "timing_met": True,
+                    "congestion_score": congestion,
+                    "routing_overflow": congestion * 10,
+                    "wire_utilization": 0.1 + congestion,
+                }
+                for design_id, lut, ff, congestion in [
+                    ("a", 10, 20, 0.01),
+                    ("b", 30, 40, 0.02),
+                    ("c", 50, 60, 0.03),
+                ]
+                for freq in [100.0, 200.0]
+            ]
+        )
+
+        metrics = evaluate_routing_baseline(frame, target="routing_overflow")
+
+        self.assertEqual(metrics["regression_target"], "routing_overflow")
+        self.assertEqual(metrics["rows"], 6)
+        self.assertIn("mae", metrics["regression"])
+
+    def test_evaluate_routing_split_baseline_uses_manifest_splits(self) -> None:
+        frame = pd.DataFrame(
+            [
+                {
+                    "design_id": design_id,
+                    "split": split,
+                    "target_clock_mhz": freq,
+                    "lut_count": lut,
+                    "ff_count": ff,
+                    "bram_count": 0,
+                    "congestion_score": congestion,
+                    "routing_overflow": congestion * 10,
+                    "wire_utilization": 0.1 + congestion,
+                }
+                for design_id, split, lut, ff, congestion, frequencies in [
+                    ("a", "train", 10, 20, 0.01, [100.0, 200.0]),
+                    ("b", "val", 30, 40, 0.02, [100.0]),
+                    ("c", "test", 50, 60, 0.03, [200.0]),
+                ]
+                for freq in frequencies
+            ]
+        )
+
+        metrics = evaluate_routing_split_baseline(frame, target="wire_utilization")
+
+        self.assertEqual(metrics["regression_target"], "wire_utilization")
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
         self.assertEqual(metrics["splits"]["test"]["rows"], 1)

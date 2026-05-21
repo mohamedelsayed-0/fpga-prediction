@@ -38,6 +38,11 @@ GRAPH_FEATURE_COLUMNS = [
     "placement_span_x",
     "placement_span_y",
 ]
+ROUTING_TARGET_COLUMNS = [
+    "congestion_score",
+    "routing_overflow",
+    "wire_utilization",
+]
 
 
 def load_feature_frame(path: str | Path) -> pd.DataFrame:
@@ -57,6 +62,9 @@ def load_feature_frame(path: str | Path) -> pd.DataFrame:
                 "wns_ns": row["timing"]["wns_ns"],
                 "critical_path_delay_ns": row["timing"].get("critical_path_delay_ns"),
                 "timing_met": row["timing"]["timing_met"],
+                "congestion_score": row.get("routing", {}).get("congestion_score"),
+                "routing_overflow": row.get("routing", {}).get("routing_overflow"),
+                "wire_utilization": row.get("routing", {}).get("wire_utilization"),
             }
         )
 
@@ -82,6 +90,9 @@ def load_sample_feature_frame(path: str | Path) -> pd.DataFrame:
                 "wns_ns": labels["wns_ns"],
                 "critical_path_delay_ns": labels.get("critical_path_delay_ns"),
                 "timing_met": labels["timing_met"],
+                "congestion_score": labels.get("congestion_score"),
+                "routing_overflow": labels.get("routing_overflow"),
+                "wire_utilization": labels.get("wire_utilization"),
             }
         )
 
@@ -301,6 +312,89 @@ def evaluate_delay_aware_split_baseline(
     }
 
 
+def evaluate_routing_baseline(
+    frame: pd.DataFrame,
+    *,
+    target: str = "congestion_score",
+    feature_columns: list[str] | None = None,
+    n_splits: int = 3,
+) -> dict[str, Any]:
+    if target not in ROUTING_TARGET_COLUMNS:
+        raise ValueError(
+            f"Unsupported routing target '{target}'. Expected one of: "
+            f"{', '.join(ROUTING_TARGET_COLUMNS)}"
+        )
+    routed_frame = frame.dropna(subset=[target])
+    groups = routed_frame["design_id"]
+    unique_group_count = groups.nunique()
+    if unique_group_count < 2:
+        raise ValueError("Need at least two distinct designs for grouped evaluation.")
+
+    split_count = min(n_splits, unique_group_count)
+    splitter = GroupKFold(n_splits=split_count)
+    selected_features = feature_columns or FEATURE_COLUMNS
+    features = routed_frame[selected_features]
+    labels = routed_frame[target]
+    scores: dict[str, list[float]] = {"mae": [], "rmse": [], "r2": []}
+
+    for train_idx, test_idx in splitter.split(features, groups=groups):
+        regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+        regressor.fit(features.iloc[train_idx], labels.iloc[train_idx])
+        predictions = regressor.predict(features.iloc[test_idx])
+        scores["mae"].append(
+            float(mean_absolute_error(labels.iloc[test_idx], predictions))
+        )
+        scores["rmse"].append(
+            float(mean_squared_error(labels.iloc[test_idx], predictions) ** 0.5)
+        )
+        scores["r2"].append(float(r2_score(labels.iloc[test_idx], predictions)))
+
+    return {
+        "rows": int(len(routed_frame)),
+        "designs": int(unique_group_count),
+        "features": selected_features,
+        "regression_target": target,
+        "regression": _average_scores(scores),
+    }
+
+
+def evaluate_routing_split_baseline(
+    frame: pd.DataFrame,
+    *,
+    target: str = "congestion_score",
+    feature_columns: list[str] | None = None,
+) -> dict[str, Any]:
+    if target not in ROUTING_TARGET_COLUMNS:
+        raise ValueError(
+            f"Unsupported routing target '{target}'. Expected one of: "
+            f"{', '.join(ROUTING_TARGET_COLUMNS)}"
+        )
+    routed_frame = frame.dropna(subset=[target])
+    train_frame = routed_frame[routed_frame["split"] == "train"]
+    if train_frame.empty:
+        raise ValueError("Need at least one training sample.")
+
+    selected_features = feature_columns or FEATURE_COLUMNS
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    regressor.fit(train_frame[selected_features], train_frame[target])
+
+    return {
+        "rows": int(len(routed_frame)),
+        "designs": int(routed_frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression_target": target,
+        "splits": {
+            split: _evaluate_regression_split(
+                regressor,
+                routed_frame[routed_frame["split"] == split],
+                feature_columns=selected_features,
+                target=target,
+            )
+            for split in ("train", "val", "test")
+        },
+    }
+
+
 def train_and_evaluate(path: str | Path, *, graph_dir: str | Path | None = None) -> dict[str, Any]:
     frame = load_feature_frame(path)
     if graph_dir is None:
@@ -335,6 +429,40 @@ def train_and_evaluate_delay_aware_split_manifest(
     frame = attach_graph_features(frame, graph_dir)
     return evaluate_delay_aware_split_baseline(
         frame,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
+def train_and_evaluate_routing_pressure(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+    target: str = "congestion_score",
+) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if graph_dir is None:
+        return evaluate_routing_baseline(frame, target=target)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_routing_baseline(
+        frame,
+        target=target,
+        feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
+    )
+
+
+def train_and_evaluate_routing_pressure_split_manifest(
+    sample_manifest_path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+    target: str = "congestion_score",
+) -> dict[str, Any]:
+    frame = load_sample_feature_frame(sample_manifest_path)
+    if graph_dir is None:
+        return evaluate_routing_split_baseline(frame, target=target)
+    frame = attach_graph_features(frame, graph_dir)
+    return evaluate_routing_split_baseline(
+        frame,
+        target=target,
         feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
     )
 
@@ -677,6 +805,27 @@ def _evaluate_delay_aware_split(
         "roc_auc": (
             float(roc_auc_score(labels, class_prob)) if labels.nunique() == 2 else None
         ),
+    }
+
+
+def _evaluate_regression_split(
+    regressor: RandomForestRegressor,
+    frame: pd.DataFrame,
+    *,
+    feature_columns: list[str],
+    target: str,
+) -> dict[str, Any]:
+    if frame.empty:
+        return {"rows": 0, "mae": None, "rmse": None, "r2": None}
+
+    predictions = regressor.predict(frame[feature_columns])
+    return {
+        "rows": int(len(frame)),
+        "mae": float(mean_absolute_error(frame[target], predictions)),
+        "rmse": float(mean_squared_error(frame[target], predictions) ** 0.5),
+        "r2": float(r2_score(frame[target], predictions))
+        if len(frame) >= 2
+        else None,
     }
 
 
