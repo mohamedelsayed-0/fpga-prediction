@@ -7,6 +7,8 @@ from fpga_prediction.gnn import (
     GraphTimingNet,
     _fit_training_stats,
     load_graph_samples,
+    predict_gnn,
+    predict_gnn_graph,
     train_and_evaluate_gnn,
     train_and_evaluate_gnn_ablation,
     train_and_evaluate_gnn_cross_frequency,
@@ -109,6 +111,66 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
         self.assertEqual(metrics["splits"]["test"]["rows"], 1)
+
+    def test_train_and_evaluate_gnn_can_save_and_reload_for_prediction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(
+                        {
+                            "design_id": design_id,
+                            "node_features": [[1, 0], [0, 1]],
+                            "edge_index": [[0], [1]],
+                            "edge_features": [[1]],
+                            "node_ids": ["n0", "n1"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in [
+                        _sample_row("a", "train", 100.0, 1.0),
+                        _sample_row("b", "val", 100.0, 0.5),
+                        _sample_row("c", "test", 200.0, -0.5),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            model_path = root / "model.pt"
+
+            train_and_evaluate_gnn(
+                manifest_path,
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+                regression_target="delay",
+                model_output_path=model_path,
+            )
+            predictions = predict_gnn(model_path, manifest_path)
+            graph_prediction = predict_gnn_graph(
+                model_path,
+                graph_dir / "c.json",
+                target_clock_mhz=200.0,
+                lut_count=1,
+                ff_count=2,
+                sample_id="c-new",
+            )
+
+            self.assertTrue(model_path.exists())
+            self.assertEqual(predictions["rows"], 3)
+            self.assertEqual(predictions["model"]["regression_target"], "delay")
+            self.assertEqual(predictions["predictions"][0]["sample_id"], "a@100.0")
+            self.assertIn("predicted_wns_ns", predictions["predictions"][0])
+            self.assertIn("timing_probability", predictions["predictions"][0])
+            self.assertEqual(graph_prediction["prediction"]["sample_id"], "c-new")
+            self.assertNotIn("actual", graph_prediction["prediction"])
 
     def test_training_stats_handle_constant_features(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -173,6 +173,87 @@ class CliTests(unittest.TestCase):
             seed=0,
         )
 
+    def test_train_gnn_command_accepts_model_output(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "train-gnn",
+                "--samples",
+                "samples.jsonl",
+                "--model-output",
+                "model.pt",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_gnn",
+            return_value={},
+        ) as train:
+            main()
+
+        train.assert_called_once_with(
+            Path("samples.jsonl"),
+            hidden_dim=32,
+            message_passing_steps=2,
+            epochs=20,
+            learning_rate=1e-3,
+            critical_path_loss_weight=0.1,
+            regression_target="wns",
+            model_variant="gnn",
+            patience=None,
+            seed=0,
+            model_output_path=Path("model.pt"),
+        )
+
+    def test_predict_gnn_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "predict-gnn",
+                "--model",
+                "model.pt",
+                "--samples",
+                "samples.jsonl",
+            ],
+        ), patch("fpga_prediction.cli.predict_gnn", return_value={}) as predict:
+            main()
+
+        predict.assert_called_once_with(Path("model.pt"), Path("samples.jsonl"))
+
+    def test_predict_gnn_graph_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "predict-gnn-graph",
+                "--model",
+                "model.pt",
+                "--graph",
+                "graph.json",
+                "--target-clock-mhz",
+                "200",
+                "--lut-count",
+                "10",
+                "--ff-count",
+                "20",
+                "--sample-id",
+                "demo-sample",
+            ],
+        ), patch("fpga_prediction.cli.predict_gnn_graph", return_value={}) as predict:
+            main()
+
+        predict.assert_called_once_with(
+            Path("model.pt"),
+            Path("graph.json"),
+            target_clock_mhz=200.0,
+            lut_count=10.0,
+            ff_count=20.0,
+            bram_count=0.0,
+            dsp_count=0.0,
+            sample_id="demo-sample",
+            design_id=None,
+        )
+
     def test_evaluate_gnn_multiseed_ablation_command_dispatches(self) -> None:
         with patch(
             "sys.argv",

@@ -32,6 +32,8 @@ from fpga_prediction.graph import (
     write_vectorized_graphs,
 )
 from fpga_prediction.gnn import (
+    predict_gnn,
+    predict_gnn_graph,
     train_and_evaluate_gnn,
     train_and_evaluate_gnn_ablation,
     train_and_evaluate_gnn_cross_frequency,
@@ -292,6 +294,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gnn_parser.add_argument("--patience", type=int)
     gnn_parser.add_argument("--seed", type=int, default=0)
+    gnn_parser.add_argument("--model-output", type=Path)
+
+    predict_gnn_parser = subparsers.add_parser(
+        "predict-gnn",
+        help="Load a saved GNN bundle and predict timing for prepared graph samples.",
+    )
+    predict_gnn_parser.add_argument("--model", required=True, type=Path)
+    predict_gnn_parser.add_argument("--samples", required=True, type=Path)
+
+    predict_graph_parser = subparsers.add_parser(
+        "predict-gnn-graph",
+        help="Predict timing for one vectorized graph without ground-truth labels.",
+    )
+    predict_graph_parser.add_argument("--model", required=True, type=Path)
+    predict_graph_parser.add_argument("--graph", required=True, type=Path)
+    predict_graph_parser.add_argument("--target-clock-mhz", required=True, type=float)
+    predict_graph_parser.add_argument("--lut-count", type=float, default=0.0)
+    predict_graph_parser.add_argument("--ff-count", type=float, default=0.0)
+    predict_graph_parser.add_argument("--bram-count", type=float, default=0.0)
+    predict_graph_parser.add_argument("--dsp-count", type=float, default=0.0)
+    predict_graph_parser.add_argument("--sample-id")
+    predict_graph_parser.add_argument("--design-id")
 
     gnn_ablation_parser = subparsers.add_parser(
         "evaluate-gnn-ablation",
@@ -592,6 +616,33 @@ def main() -> None:
                     model_variant=args.model_variant,
                     patience=args.patience,
                     seed=args.seed,
+                    model_output_path=args.model_output,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "predict-gnn":
+        print(
+            json.dumps(
+                predict_gnn(args.model, args.samples),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "predict-gnn-graph":
+        print(
+            json.dumps(
+                predict_gnn_graph(
+                    args.model,
+                    args.graph,
+                    target_clock_mhz=args.target_clock_mhz,
+                    lut_count=args.lut_count,
+                    ff_count=args.ff_count,
+                    bram_count=args.bram_count,
+                    dsp_count=args.dsp_count,
+                    sample_id=args.sample_id,
+                    design_id=args.design_id,
                 ),
                 indent=2,
                 sort_keys=True,
