@@ -141,6 +141,61 @@ class CliTests(unittest.TestCase):
 
         evaluate.assert_called_once_with(Path("samples.jsonl"), graph_dir=Path("graphs"))
 
+    def test_train_baseline_command_accepts_model_output(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "train-baseline",
+                "--dataset",
+                "runs.jsonl",
+                "--graphs-dir",
+                "graphs",
+                "--model-output",
+                "timing.pkl",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_timing_baseline_model",
+            return_value={},
+        ) as train:
+            main()
+
+        train.assert_called_once_with(
+            Path("runs.jsonl"),
+            graph_dir=Path("graphs"),
+            model_output_path=Path("timing.pkl"),
+        )
+
+    def test_predict_timing_baseline_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "predict-timing-baseline",
+                "--model",
+                "timing.pkl",
+                "--target-clock-mhz",
+                "200",
+                "--lut-count",
+                "10",
+                "--ff-count",
+                "20",
+            ],
+        ), patch(
+            "fpga_prediction.cli.predict_timing_baseline",
+            return_value={},
+        ) as predict:
+            main()
+
+        predict.assert_called_once_with(
+            Path("timing.pkl"),
+            target_clock_mhz=200.0,
+            lut_count=10.0,
+            ff_count=20.0,
+            bram_count=0.0,
+            graph_path=None,
+        )
+
     def test_train_delay_baseline_command_accepts_model_output(self) -> None:
         with patch(
             "sys.argv",

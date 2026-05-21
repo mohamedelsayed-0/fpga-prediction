@@ -45,6 +45,7 @@ ROUTING_TARGET_COLUMNS = [
     "wire_utilization",
 ]
 BASELINE_MODEL_VERSION = 1
+TIMING_BASELINE_KIND = "timing-random-forest"
 DELAY_BASELINE_KIND = "delay-aware-random-forest"
 ROUTING_BASELINE_KIND = "routing-pressure-random-forest"
 
@@ -376,6 +377,96 @@ def train_and_evaluate(path: str | Path, *, graph_dir: str | Path | None = None)
         return evaluate_baseline(frame)
     frame = attach_graph_features(frame, graph_dir)
     return evaluate_baseline(frame, feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS)
+
+
+def train_timing_baseline_model(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+    model_output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    frame = load_feature_frame(path)
+    if frame.empty:
+        raise ValueError("Need at least one row with timing labels.")
+
+    selected_features = FEATURE_COLUMNS
+    if graph_dir is not None:
+        frame = attach_graph_features(frame, graph_dir)
+        selected_features = FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS
+    if frame.empty:
+        raise ValueError("No rows remained after attaching graph features.")
+
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    classifier = RandomForestClassifier(n_estimators=200, random_state=0)
+    labels = frame["timing_met"].astype(int)
+    regressor.fit(frame[selected_features], frame["wns_ns"])
+    classifier.fit(frame[selected_features], labels)
+
+    bundle = {
+        "kind": TIMING_BASELINE_KIND,
+        "version": BASELINE_MODEL_VERSION,
+        "feature_columns": selected_features,
+        "regressor": regressor,
+        "classifier": classifier,
+    }
+    if model_output_path is not None:
+        _write_baseline_model_bundle(model_output_path, bundle)
+
+    wns_pred = regressor.predict(frame[selected_features])
+    class_pred = classifier.predict(frame[selected_features])
+    class_prob = _positive_class_probability(classifier, frame[selected_features])
+    return {
+        "rows": int(len(frame)),
+        "designs": int(frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression_target": "wns_ns",
+        "model_output": str(model_output_path) if model_output_path is not None else None,
+        "training": {
+            "wns_mae": float(mean_absolute_error(frame["wns_ns"], wns_pred)),
+            "accuracy": float(accuracy_score(labels, class_pred)),
+            "f1": float(f1_score(labels, class_pred, zero_division=0)),
+            "roc_auc": (
+                float(roc_auc_score(labels, class_prob)) if labels.nunique() == 2 else None
+            ),
+        },
+    }
+
+
+def predict_timing_baseline(
+    model_path: str | Path,
+    *,
+    target_clock_mhz: float,
+    lut_count: float,
+    ff_count: float,
+    bram_count: float = 0.0,
+    graph_path: str | Path | None = None,
+) -> dict[str, Any]:
+    bundle = _read_baseline_model_bundle(model_path)
+    if bundle.get("kind") != TIMING_BASELINE_KIND:
+        raise ValueError(
+            f"Expected {TIMING_BASELINE_KIND} model, got {bundle.get('kind')!r}."
+        )
+
+    feature_frame = _prediction_feature_frame(
+        bundle["feature_columns"],
+        target_clock_mhz=target_clock_mhz,
+        lut_count=lut_count,
+        ff_count=ff_count,
+        bram_count=bram_count,
+        graph_path=graph_path,
+    )
+    wns_ns = float(bundle["regressor"].predict(feature_frame)[0])
+    class_prob = _positive_class_probability(bundle["classifier"], feature_frame)
+    timing_probability = float(class_prob[0])
+    timing_met = bool(bundle["classifier"].predict(feature_frame)[0])
+    return {
+        "model_kind": bundle["kind"],
+        "features": bundle["feature_columns"],
+        "target_clock_mhz": float(target_clock_mhz),
+        "predicted_wns_ns": wns_ns,
+        "timing_probability": timing_probability,
+        "predicted_timing_met": timing_met,
+    }
 
 
 def train_and_evaluate_delay_aware(

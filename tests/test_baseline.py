@@ -22,8 +22,10 @@ from fpga_prediction.baseline import (
     load_sample_feature_frame,
     predict_delay_baseline,
     predict_routing_baseline,
+    predict_timing_baseline,
     train_delay_baseline_model,
     train_routing_baseline_model,
+    train_timing_baseline_model,
 )
 
 
@@ -318,6 +320,39 @@ class BaselineTests(unittest.TestCase):
 
         self.assertEqual(metrics["regression_target"], "critical_path_delay_ns")
         self.assertIn("mae", metrics["regression"])
+
+    def test_train_timing_baseline_model_saves_predictable_bundle(self) -> None:
+        rows = [
+            make_row("a", 100.0, 1.0),
+            make_row("a", 200.0, -1.0),
+            make_row("b", 100.0, 0.5),
+            make_row("b", 200.0, -0.5),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset_path = Path(tmpdir) / "runs.jsonl"
+            model_path = Path(tmpdir) / "timing-baseline.pkl"
+            dataset_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            training = train_timing_baseline_model(
+                dataset_path,
+                model_output_path=model_path,
+            )
+            prediction = predict_timing_baseline(
+                model_path,
+                target_clock_mhz=150.0,
+                lut_count=10,
+                ff_count=20,
+            )
+            model_exists = model_path.exists()
+
+        self.assertTrue(model_exists)
+        self.assertEqual(training["regression_target"], "wns_ns")
+        self.assertEqual(prediction["model_kind"], "timing-random-forest")
+        self.assertIn("timing_probability", prediction)
 
     def test_evaluate_delay_aware_cross_frequency_uses_path_delay_target(self) -> None:
         frame = pd.DataFrame(

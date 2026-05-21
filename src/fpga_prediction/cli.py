@@ -12,6 +12,7 @@ from fpga_prediction.audit import (
 from fpga_prediction.baseline import (
     predict_delay_baseline,
     predict_routing_baseline,
+    predict_timing_baseline,
     train_and_evaluate,
     train_and_evaluate_cross_family,
     train_and_evaluate_cross_family_matrix,
@@ -24,6 +25,7 @@ from fpga_prediction.baseline import (
     train_and_evaluate_routing_pressure_split_manifest,
     train_delay_baseline_model,
     train_routing_baseline_model,
+    train_timing_baseline_model,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -127,6 +129,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     baseline_parser.add_argument("--dataset", required=True, type=Path)
     baseline_parser.add_argument("--graphs-dir", type=Path)
+    baseline_parser.add_argument("--model-output", type=Path)
+
+    predict_timing_baseline_parser = subparsers.add_parser(
+        "predict-timing-baseline",
+        help="Load a saved timing baseline and predict WNS/pass risk.",
+    )
+    predict_timing_baseline_parser.add_argument("--model", required=True, type=Path)
+    predict_timing_baseline_parser.add_argument(
+        "--target-clock-mhz",
+        required=True,
+        type=float,
+    )
+    predict_timing_baseline_parser.add_argument("--lut-count", required=True, type=float)
+    predict_timing_baseline_parser.add_argument("--ff-count", required=True, type=float)
+    predict_timing_baseline_parser.add_argument("--bram-count", type=float, default=0.0)
+    predict_timing_baseline_parser.add_argument("--graph", type=Path)
 
     delay_baseline_parser = subparsers.add_parser(
         "train-delay-baseline",
@@ -516,9 +534,37 @@ def main() -> None:
             resume=args.resume,
         )
     elif args.command == "train-baseline":
+        if args.model_output is not None:
+            print(
+                json.dumps(
+                    train_timing_baseline_model(
+                        args.dataset,
+                        graph_dir=args.graphs_dir,
+                        model_output_path=args.model_output,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return
         print(
             json.dumps(
                 train_and_evaluate(args.dataset, graph_dir=args.graphs_dir),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "predict-timing-baseline":
+        print(
+            json.dumps(
+                predict_timing_baseline(
+                    args.model,
+                    target_clock_mhz=args.target_clock_mhz,
+                    lut_count=args.lut_count,
+                    ff_count=args.ff_count,
+                    bram_count=args.bram_count,
+                    graph_path=args.graph,
+                ),
                 indent=2,
                 sort_keys=True,
             )
