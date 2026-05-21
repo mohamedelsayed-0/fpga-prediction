@@ -12,7 +12,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 from torch_geometric.nn import GINEConv, global_mean_pool
 
-from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph
+from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph, vectorize_graph
 
 MODEL_VARIANTS = ("gnn", "summary-only", "hybrid", "residual-hybrid")
 
@@ -345,6 +345,7 @@ def predict_gnn_graph(
 ) -> dict[str, Any]:
     bundle = _load_model_bundle(model_path)
     graph = json.loads(Path(graph_path).read_text(encoding="utf-8"))
+    graph = _vectorize_graph_for_bundle(bundle, graph)
     _validate_graph_bundle_compatibility(bundle, graph)
     node_ids, node_features, edge_index, edge_features = _graph_tensors(graph)
     resolved_design_id = design_id or str(graph.get("design_id", Path(graph_path).stem))
@@ -873,6 +874,45 @@ def _load_model_bundle(path: str | Path) -> dict[str, Any]:
     model.load_state_dict(bundle["state_dict"])
     model.eval()
     return bundle | {"model": model}
+
+
+def _vectorize_graph_for_bundle(bundle: dict[str, Any], graph: dict[str, Any]) -> dict[str, Any]:
+    if "node_features" in graph:
+        return graph
+    if "nodes" not in graph or "edges" not in graph:
+        raise ValueError("Graph must be either raw cell graph JSON or vectorized graph JSON.")
+
+    schema = _graph_schema_from_bundle(bundle)
+    unknown_cell_types = sorted(
+        {
+            node["cell_type"]
+            for node in graph.get("nodes", [])
+            if node["cell_type"] not in schema["cell_types"]
+        }
+    )
+    if unknown_cell_types:
+        raise ValueError(
+            "Raw graph contains cell types not present in the saved model schema: "
+            + ", ".join(unknown_cell_types)
+        )
+    return vectorize_graph(graph, schema)
+
+
+def _graph_schema_from_bundle(bundle: dict[str, Any]) -> dict[str, list[str]]:
+    node_feature_names = list(bundle.get("node_feature_names") or [])
+    edge_feature_names = list(bundle.get("edge_feature_names") or [])
+    cell_types = [
+        name.removeprefix("cell_type=")
+        for name in node_feature_names
+        if name.startswith("cell_type=")
+    ]
+    if not node_feature_names or not edge_feature_names:
+        raise ValueError("Saved model bundle does not include graph feature schema names.")
+    return {
+        "cell_types": cell_types,
+        "node_feature_names": node_feature_names,
+        "edge_feature_names": edge_feature_names,
+    }
 
 
 def _validate_graph_bundle_compatibility(

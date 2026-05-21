@@ -331,7 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     predict_graph_parser = subparsers.add_parser(
         "predict-gnn-graph",
-        help="Predict timing for one vectorized graph without ground-truth labels.",
+        help="Predict timing for one raw or vectorized graph without ground-truth labels.",
     )
     predict_graph_parser.add_argument("--model", required=True, type=Path)
     predict_graph_parser.add_argument("--graph", required=True, type=Path)

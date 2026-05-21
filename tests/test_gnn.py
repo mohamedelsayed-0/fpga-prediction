@@ -16,6 +16,21 @@ from fpga_prediction.gnn import (
 )
 
 
+SCHEMA_NODE_FEATURE_NAMES = [
+    "fanin",
+    "fanout",
+    "input_ports",
+    "output_ports",
+    "bel_x",
+    "bel_y",
+    "is_ff",
+    "has_carry",
+    "cell_type=SB_DFF",
+    "cell_type=SB_LUT4",
+]
+SCHEMA_EDGE_FEATURE_NAMES = ["width", "manhattan_distance"]
+
+
 class GnnTests(unittest.TestCase):
     def test_graph_model_emits_regression_and_classification_outputs(self) -> None:
         model = GraphTimingNet(
@@ -233,6 +248,142 @@ class GnnTests(unittest.TestCase):
                     target_clock_mhz=100.0,
                 )
 
+    def test_predict_gnn_graph_accepts_raw_graph_when_bundle_has_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(_vectorized_schema_graph(design_id)),
+                    encoding="utf-8",
+                )
+            raw_graph_path = graph_dir / "raw.json"
+            raw_graph_path.write_text(
+                json.dumps(
+                    {
+                        "design_id": "raw",
+                        "nodes": [
+                            {
+                                "id": "n0",
+                                "cell_type": "SB_LUT4",
+                                "fanin": 0,
+                                "fanout": 1,
+                                "input_ports": 1,
+                                "output_ports": 1,
+                            },
+                            {
+                                "id": "n1",
+                                "cell_type": "SB_DFF",
+                                "fanin": 1,
+                                "fanout": 0,
+                                "input_ports": 1,
+                                "output_ports": 1,
+                                "is_ff": 1,
+                            },
+                        ],
+                        "edges": [
+                            {
+                                "source": "n0",
+                                "target": "n1",
+                                "width": 1,
+                                "manhattan_distance": 0,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in [
+                        _sample_row("a", "train", 100.0, 1.0),
+                        _sample_row("b", "val", 100.0, 0.5),
+                        _sample_row("c", "test", 200.0, -0.5),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            model_path = root / "model.pt"
+
+            train_and_evaluate_gnn(
+                manifest_path,
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+                model_output_path=model_path,
+            )
+            prediction = predict_gnn_graph(
+                model_path,
+                raw_graph_path,
+                target_clock_mhz=100.0,
+                sample_id="raw-sample",
+            )
+
+        self.assertEqual(prediction["prediction"]["sample_id"], "raw-sample")
+        self.assertEqual(prediction["prediction"]["design_id"], "raw")
+
+    def test_predict_gnn_graph_rejects_raw_graph_with_unknown_cell_type(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(_vectorized_schema_graph(design_id)),
+                    encoding="utf-8",
+                )
+            bad_graph_path = graph_dir / "raw.json"
+            bad_graph_path.write_text(
+                json.dumps(
+                    {
+                        "design_id": "raw",
+                        "nodes": [
+                            {
+                                "id": "n0",
+                                "cell_type": "UNKNOWN_CELL",
+                                "fanin": 0,
+                                "fanout": 0,
+                            }
+                        ],
+                        "edges": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in [
+                        _sample_row("a", "train", 100.0, 1.0),
+                        _sample_row("b", "val", 100.0, 0.5),
+                        _sample_row("c", "test", 200.0, -0.5),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            model_path = root / "model.pt"
+
+            train_and_evaluate_gnn(
+                manifest_path,
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+                model_output_path=model_path,
+            )
+
+            with self.assertRaisesRegex(ValueError, "cell types"):
+                predict_gnn_graph(
+                    model_path,
+                    bad_graph_path,
+                    target_clock_mhz=100.0,
+                )
+
     def test_training_stats_handle_constant_features(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -417,6 +568,21 @@ def _sample_row(design_id: str, split: str, target_clock_mhz: float, wns_ns: flo
             "bram_count": 0,
             "dsp_count": 0,
         },
+    }
+
+
+def _vectorized_schema_graph(design_id: str) -> dict:
+    return {
+        "design_id": design_id,
+        "node_feature_names": SCHEMA_NODE_FEATURE_NAMES,
+        "node_features": [
+            [0, 1, 1, 1, 0, 0, 0, 0, 0, 1],
+            [1, 0, 1, 1, 0, 0, 1, 0, 1, 0],
+        ],
+        "edge_index": [[0], [1]],
+        "edge_feature_names": SCHEMA_EDGE_FEATURE_NAMES,
+        "edge_features": [[1, 0]],
+        "node_ids": ["n0", "n1"],
     }
 
 
