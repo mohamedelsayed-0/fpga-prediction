@@ -42,6 +42,11 @@ class IngestTests(unittest.TestCase):
             target_clock_mhz=200.0,
             nextpnr_report='{"fmax":{"clk":{"achieved":250.0,"constraint":200.0}},"utilization":{"ICESTORM_LC":{"used":42,"available":7680},"ICESTORM_RAM":{"used":0,"available":32}}}',
             yosys_netlist='{"modules":{"pipe_w8_s4":{"cells":{"a":{"type":"SB_LUT4"},"b":{"type":"SB_DFF"}}}}}',
+            nextpnr_log="""
+            Info: Routing 100 arcs.
+            Info:       1000 |       10         95 |   10    95 |         5|       0.01       0.01|
+            Info:       1001 |       10        100 |    0     5 |         0|       0.00       0.01|
+            """,
             design_metadata={"family": "pipeline_chain", "width": 8},
         )
 
@@ -49,6 +54,8 @@ class IngestTests(unittest.TestCase):
         self.assertAlmostEqual(record.timing.wns_ns, 1.0)
         self.assertEqual(record.utilization.lut_count, 1)
         self.assertEqual(record.utilization.ff_count, 1)
+        self.assertEqual(record.routing.routing_overflow, 0.0)
+        self.assertEqual(record.metadata["nextpnr_routing"]["max_remaining_arcs"], 5)
         self.assertEqual(record.metadata["design"]["family"], "pipeline_chain")
 
     def test_build_nextpnr_run_record_preserves_route_seed(self) -> None:

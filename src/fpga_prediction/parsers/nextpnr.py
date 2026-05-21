@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from typing import Any
 
-from fpga_prediction.models import TimingMetrics, UtilizationMetrics
+from fpga_prediction.models import RoutingMetrics, TimingMetrics, UtilizationMetrics
 
 
 def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, dict[str, Any]]:
@@ -62,6 +63,53 @@ def parse_yosys_netlist(text: str, *, top_module: str) -> dict[str, int]:
     }
 
 
+def parse_nextpnr_log_routing(text: str) -> tuple[RoutingMetrics, dict[str, Any]]:
+    routed_arcs = _last_int_match(r"Routing\s+(?P<value>\d+)\s+arcs\.", text)
+    iteration_rows = [
+        {
+            "iteration": int(match.group("iteration")),
+            "with_ripup": int(match.group("with_ripup")),
+            "without_ripup": int(match.group("without_ripup")),
+            "remaining": int(match.group("remaining")),
+        }
+        for match in re.finditer(
+            r"Info:\s+(?P<iteration>\d+)\s+\|\s+"
+            r"(?P<with_ripup>\d+)\s+(?P<without_ripup>\d+)\s+\|\s+"
+            r"\d+\s+\d+\s+\|\s+(?P<remaining>\d+)\|",
+            text,
+        )
+    ]
+    final_remaining = (
+        iteration_rows[-1]["remaining"] if iteration_rows else None
+    )
+    max_remaining = (
+        max(row["remaining"] for row in iteration_rows) if iteration_rows else None
+    )
+    ripup_ratio = None
+    if routed_arcs and iteration_rows:
+        ripup_ratio = iteration_rows[-1]["with_ripup"] / routed_arcs
+
+    metrics = RoutingMetrics(
+        congestion_score=(
+            max_remaining / routed_arcs
+            if routed_arcs and max_remaining is not None
+            else None
+        ),
+        routing_overflow=float(final_remaining)
+        if final_remaining is not None
+        else None,
+        wire_utilization=ripup_ratio,
+    )
+    return metrics, {
+        "nextpnr_routing": {
+            "routed_arcs": routed_arcs,
+            "max_remaining_arcs": max_remaining,
+            "final_remaining_arcs": final_remaining,
+            "ripup_arc_ratio": ripup_ratio,
+        }
+    }
+
+
 def _used(utilization: dict[str, Any], resource: str) -> int | None:
     if resource not in utilization:
         return None
@@ -72,6 +120,13 @@ def _used_float(utilization: dict[str, Any], resource: str) -> float | None:
     if resource not in utilization:
         return None
     return float(utilization[resource]["used"])
+
+
+def _last_int_match(pattern: str, text: str) -> int | None:
+    matches = list(re.finditer(pattern, text))
+    if not matches:
+        return None
+    return int(matches[-1].group("value"))
 
 
 def _extract_clock_critical_path(report: dict[str, Any]) -> dict[str, Any] | None:

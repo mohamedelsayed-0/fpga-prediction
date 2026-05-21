@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from fpga_prediction.models import FpgaRunRecord, TimingMetrics, UtilizationMetrics
+from fpga_prediction.models import (
+    FpgaRunRecord,
+    RoutingMetrics,
+    TimingMetrics,
+    UtilizationMetrics,
+)
 from fpga_prediction.parsers.quartus import (
     parse_timing_report as parse_quartus_timing_report,
 )
@@ -15,7 +20,11 @@ from fpga_prediction.parsers.vivado import (
 from fpga_prediction.parsers.vivado import (
     parse_utilization_report as parse_vivado_utilization_report,
 )
-from fpga_prediction.parsers.nextpnr import parse_nextpnr_report, parse_yosys_netlist
+from fpga_prediction.parsers.nextpnr import (
+    parse_nextpnr_log_routing,
+    parse_nextpnr_report,
+    parse_yosys_netlist,
+)
 
 TimingParser = Callable[[str], TimingMetrics]
 UtilizationParser = Callable[[str], UtilizationMetrics]
@@ -61,9 +70,14 @@ def build_nextpnr_run_record(
     target_clock_mhz: float,
     design_metadata: dict[str, object] | None = None,
     route_seed: int | None = None,
+    nextpnr_log: str | None = None,
 ) -> FpgaRunRecord:
     timing, utilization, metadata = parse_nextpnr_report(nextpnr_report)
     synthesized_counts = parse_yosys_netlist(yosys_netlist, top_module=design_id)
+    routing = RoutingMetrics()
+    if nextpnr_log is not None:
+        routing, routing_metadata = parse_nextpnr_log_routing(nextpnr_log)
+        metadata.update(routing_metadata)
 
     utilization = UtilizationMetrics(
         lut_count=synthesized_counts["lut_count"],
@@ -84,5 +98,6 @@ def build_nextpnr_run_record(
         target_clock_mhz=target_clock_mhz,
         timing=timing,
         utilization=utilization,
+        routing=routing,
         metadata=metadata,
     )

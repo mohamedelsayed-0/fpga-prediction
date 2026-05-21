@@ -1,7 +1,11 @@
 import json
 import unittest
 
-from fpga_prediction.parsers.nextpnr import parse_nextpnr_report, parse_yosys_netlist
+from fpga_prediction.parsers.nextpnr import (
+    parse_nextpnr_log_routing,
+    parse_nextpnr_report,
+    parse_yosys_netlist,
+)
 
 
 class NextpnrParserTests(unittest.TestCase):
@@ -89,3 +93,20 @@ class NextpnrParserTests(unittest.TestCase):
         counts = parse_yosys_netlist(netlist, top_module="top")
 
         self.assertEqual(counts, {"lut_count": 1, "ff_count": 2, "carry_count": 1})
+
+    def test_parse_nextpnr_log_routing_extracts_routing_pressure(self) -> None:
+        log = """
+        Info: Routing 782 arcs.
+        Info:            |   (re-)routed arcs  |   delta    | remaining|       time spent     |
+        Info:    IterCnt |  w/ripup   wo/ripup |  w/r  wo/r |      arcs| batch(sec) total(sec)|
+        Info:       1000 |      168        815 |  168   815 |         3|       0.04       0.04|
+        Info:       1002 |      168        818 |    0     3 |         0|       0.00       0.04|
+        Info: Routing complete.
+        """
+
+        routing, metadata = parse_nextpnr_log_routing(log)
+
+        self.assertEqual(routing.routing_overflow, 0.0)
+        self.assertAlmostEqual(routing.congestion_score, 3 / 782)
+        self.assertAlmostEqual(routing.wire_utilization, 168 / 782)
+        self.assertEqual(metadata["nextpnr_routing"]["routed_arcs"], 782)

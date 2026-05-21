@@ -143,6 +143,7 @@ def run_openflow_corpus(
             nextpnr_report=(design_dir / "nextpnr_report.json").read_text(
                 encoding="utf-8"
             ),
+            nextpnr_log=_read_optional_text(design_dir / "nextpnr.log"),
             yosys_netlist=(design_dir / "design.json").read_text(encoding="utf-8"),
             design_metadata=_design_metadata_from_entry(entry),
             route_seed=route_seed,
@@ -236,6 +237,12 @@ def _append_jsonl(path: str | Path, payload: dict[str, Any]) -> None:
 def _design_metadata_from_entry(entry: dict[str, Any]) -> dict[str, object]:
     keys = ("family", "width", "stages", "taps")
     return {key: entry[key] for key in keys if key in entry}
+
+
+def _read_optional_text(path: Path) -> str | None:
+    if not path.exists():
+        return None
+    return path.read_text(encoding="utf-8")
 
 
 def _frequency_dir_name(frequency_mhz: float) -> str:
