@@ -46,6 +46,7 @@ ROUTING_TARGET_COLUMNS = [
 ]
 BASELINE_MODEL_VERSION = 1
 DELAY_BASELINE_KIND = "delay-aware-random-forest"
+ROUTING_BASELINE_KIND = "routing-pressure-random-forest"
 
 
 def load_feature_frame(path: str | Path) -> pd.DataFrame:
@@ -510,6 +511,96 @@ def train_and_evaluate_routing_pressure(
         target=target,
         feature_columns=FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS,
     )
+
+
+def train_routing_baseline_model(
+    path: str | Path,
+    *,
+    graph_dir: str | Path | None = None,
+    target: str = "congestion_score",
+    model_output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    if target not in ROUTING_TARGET_COLUMNS:
+        raise ValueError(
+            f"Unsupported routing target '{target}'. Expected one of: "
+            f"{', '.join(ROUTING_TARGET_COLUMNS)}"
+        )
+
+    frame = load_feature_frame(path)
+    selected_features = FEATURE_COLUMNS
+    if graph_dir is not None:
+        frame = attach_graph_features(frame, graph_dir)
+        selected_features = FEATURE_COLUMNS + GRAPH_FEATURE_COLUMNS
+
+    routed_frame = frame.dropna(subset=[target])
+    if routed_frame.empty:
+        raise ValueError(f"Need at least one row with routing target '{target}'.")
+
+    regressor = RandomForestRegressor(n_estimators=200, random_state=0)
+    regressor.fit(routed_frame[selected_features], routed_frame[target])
+
+    bundle = {
+        "kind": ROUTING_BASELINE_KIND,
+        "version": BASELINE_MODEL_VERSION,
+        "target": target,
+        "feature_columns": selected_features,
+        "regressor": regressor,
+    }
+    if model_output_path is not None:
+        _write_baseline_model_bundle(model_output_path, bundle)
+
+    predictions = regressor.predict(routed_frame[selected_features])
+    return {
+        "rows": int(len(routed_frame)),
+        "designs": int(routed_frame["design_id"].nunique()),
+        "features": selected_features,
+        "regression_target": target,
+        "model_output": str(model_output_path) if model_output_path is not None else None,
+        "training": {
+            "mae": float(mean_absolute_error(routed_frame[target], predictions)),
+            "rmse": float(mean_squared_error(routed_frame[target], predictions) ** 0.5),
+            "r2": (
+                float(r2_score(routed_frame[target], predictions))
+                if len(routed_frame) >= 2
+                else None
+            ),
+        },
+    }
+
+
+def predict_routing_baseline(
+    model_path: str | Path,
+    *,
+    target_clock_mhz: float,
+    lut_count: float,
+    ff_count: float,
+    bram_count: float = 0.0,
+    graph_path: str | Path | None = None,
+) -> dict[str, Any]:
+    bundle = _read_baseline_model_bundle(model_path)
+    if bundle.get("kind") != ROUTING_BASELINE_KIND:
+        raise ValueError(
+            f"Expected {ROUTING_BASELINE_KIND} model, got {bundle.get('kind')!r}."
+        )
+
+    feature_frame = _prediction_feature_frame(
+        bundle["feature_columns"],
+        target_clock_mhz=target_clock_mhz,
+        lut_count=lut_count,
+        ff_count=ff_count,
+        bram_count=bram_count,
+        graph_path=graph_path,
+    )
+    prediction = float(bundle["regressor"].predict(feature_frame)[0])
+    target = bundle["target"]
+    return {
+        "model_kind": bundle["kind"],
+        "features": bundle["feature_columns"],
+        "routing_target": target,
+        "target_clock_mhz": float(target_clock_mhz),
+        "predicted_value": prediction,
+        f"predicted_{target}": prediction,
+    }
 
 
 def train_and_evaluate_routing_pressure_split_manifest(

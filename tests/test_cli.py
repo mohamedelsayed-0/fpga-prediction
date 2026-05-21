@@ -223,6 +223,62 @@ class CliTests(unittest.TestCase):
             target="wire_utilization",
         )
 
+    def test_train_routing_baseline_command_accepts_model_output(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "train-routing-baseline",
+                "--dataset",
+                "runs.jsonl",
+                "--target",
+                "routing_overflow",
+                "--model-output",
+                "routing.pkl",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_routing_baseline_model",
+            return_value={},
+        ) as train:
+            main()
+
+        train.assert_called_once_with(
+            Path("runs.jsonl"),
+            graph_dir=None,
+            target="routing_overflow",
+            model_output_path=Path("routing.pkl"),
+        )
+
+    def test_predict_routing_baseline_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "predict-routing-baseline",
+                "--model",
+                "routing.pkl",
+                "--target-clock-mhz",
+                "200",
+                "--lut-count",
+                "10",
+                "--ff-count",
+                "20",
+            ],
+        ), patch(
+            "fpga_prediction.cli.predict_routing_baseline",
+            return_value={},
+        ) as predict:
+            main()
+
+        predict.assert_called_once_with(
+            Path("routing.pkl"),
+            target_clock_mhz=200.0,
+            lut_count=10.0,
+            ff_count=20.0,
+            bram_count=0.0,
+            graph_path=None,
+        )
+
     def test_evaluate_routing_split_baseline_command_dispatches(self) -> None:
         with patch(
             "sys.argv",

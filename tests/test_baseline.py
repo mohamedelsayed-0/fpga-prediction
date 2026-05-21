@@ -21,7 +21,9 @@ from fpga_prediction.baseline import (
     load_feature_frame,
     load_sample_feature_frame,
     predict_delay_baseline,
+    predict_routing_baseline,
     train_delay_baseline_model,
+    train_routing_baseline_model,
 )
 
 
@@ -465,6 +467,41 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
         self.assertEqual(metrics["splits"]["test"]["rows"], 1)
+
+    def test_train_routing_baseline_model_saves_predictable_bundle(self) -> None:
+        rows = [
+            make_row("a", 100.0, 1.0),
+            make_row("a", 200.0, -1.0),
+            make_row("b", 100.0, 0.5),
+            make_row("b", 200.0, -0.5),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataset_path = Path(tmpdir) / "runs.jsonl"
+            model_path = Path(tmpdir) / "routing-baseline.pkl"
+            dataset_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+
+            training = train_routing_baseline_model(
+                dataset_path,
+                target="wire_utilization",
+                model_output_path=model_path,
+            )
+            prediction = predict_routing_baseline(
+                model_path,
+                target_clock_mhz=150.0,
+                lut_count=10,
+                ff_count=20,
+            )
+            model_exists = model_path.exists()
+
+        self.assertTrue(model_exists)
+        self.assertEqual(training["regression_target"], "wire_utilization")
+        self.assertEqual(prediction["model_kind"], "routing-pressure-random-forest")
+        self.assertEqual(prediction["routing_target"], "wire_utilization")
+        self.assertIn("predicted_wire_utilization", prediction)
 
     def test_attach_graph_features_merges_graph_summaries(self) -> None:
         frame = pd.DataFrame(

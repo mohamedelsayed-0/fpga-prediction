@@ -11,6 +11,7 @@ from fpga_prediction.audit import (
 )
 from fpga_prediction.baseline import (
     predict_delay_baseline,
+    predict_routing_baseline,
     train_and_evaluate,
     train_and_evaluate_cross_family,
     train_and_evaluate_cross_family_matrix,
@@ -22,6 +23,7 @@ from fpga_prediction.baseline import (
     train_and_evaluate_routing_pressure,
     train_and_evaluate_routing_pressure_split_manifest,
     train_delay_baseline_model,
+    train_routing_baseline_model,
 )
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
@@ -167,6 +169,22 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["congestion_score", "routing_overflow", "wire_utilization"],
         default="congestion_score",
     )
+    routing_baseline_parser.add_argument("--model-output", type=Path)
+
+    predict_routing_baseline_parser = subparsers.add_parser(
+        "predict-routing-baseline",
+        help="Load a saved routing-pressure baseline and predict one design point.",
+    )
+    predict_routing_baseline_parser.add_argument("--model", required=True, type=Path)
+    predict_routing_baseline_parser.add_argument(
+        "--target-clock-mhz",
+        required=True,
+        type=float,
+    )
+    predict_routing_baseline_parser.add_argument("--lut-count", required=True, type=float)
+    predict_routing_baseline_parser.add_argument("--ff-count", required=True, type=float)
+    predict_routing_baseline_parser.add_argument("--bram-count", type=float, default=0.0)
+    predict_routing_baseline_parser.add_argument("--graph", type=Path)
 
     routing_split_baseline_parser = subparsers.add_parser(
         "evaluate-routing-split-baseline",
@@ -556,12 +574,41 @@ def main() -> None:
             )
         )
     elif args.command == "train-routing-baseline":
+        if args.model_output is not None:
+            print(
+                json.dumps(
+                    train_routing_baseline_model(
+                        args.dataset,
+                        graph_dir=args.graphs_dir,
+                        target=args.target,
+                        model_output_path=args.model_output,
+                    ),
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return
         print(
             json.dumps(
                 train_and_evaluate_routing_pressure(
                     args.dataset,
                     graph_dir=args.graphs_dir,
                     target=args.target,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "predict-routing-baseline":
+        print(
+            json.dumps(
+                predict_routing_baseline(
+                    args.model,
+                    target_clock_mhz=args.target_clock_mhz,
+                    lut_count=args.lut_count,
+                    ff_count=args.ff_count,
+                    bram_count=args.bram_count,
+                    graph_path=args.graph,
                 ),
                 indent=2,
                 sort_keys=True,
