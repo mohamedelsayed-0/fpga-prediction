@@ -172,6 +172,67 @@ class GnnTests(unittest.TestCase):
             self.assertEqual(graph_prediction["prediction"]["sample_id"], "c-new")
             self.assertNotIn("actual", graph_prediction["prediction"])
 
+    def test_predict_gnn_graph_rejects_incompatible_feature_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(
+                        {
+                            "design_id": design_id,
+                            "node_features": [[1, 0], [0, 1]],
+                            "edge_index": [[0], [1]],
+                            "edge_features": [[1]],
+                            "node_ids": ["n0", "n1"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in [
+                        _sample_row("a", "train", 100.0, 1.0),
+                        _sample_row("b", "val", 100.0, 0.5),
+                        _sample_row("c", "test", 200.0, -0.5),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            model_path = root / "model.pt"
+            bad_graph_path = graph_dir / "bad.json"
+            bad_graph_path.write_text(
+                json.dumps(
+                    {
+                        "design_id": "bad",
+                        "node_features": [[1, 0, 0]],
+                        "edge_index": [[], []],
+                        "edge_features": [],
+                        "node_ids": ["n0"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            train_and_evaluate_gnn(
+                manifest_path,
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+                model_output_path=model_path,
+            )
+
+            with self.assertRaisesRegex(ValueError, "node feature width"):
+                predict_gnn_graph(
+                    model_path,
+                    bad_graph_path,
+                    target_clock_mhz=100.0,
+                )
+
     def test_training_stats_handle_constant_features(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

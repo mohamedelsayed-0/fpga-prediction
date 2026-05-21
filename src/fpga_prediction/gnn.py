@@ -24,6 +24,8 @@ class GraphSample:
     split: str
     target_clock_mhz: float
     node_ids: list[str]
+    node_feature_names: list[str]
+    edge_feature_names: list[str]
     node_features: Tensor
     edge_index: Tensor
     edge_features: Tensor
@@ -184,6 +186,8 @@ def load_graph_samples(sample_manifest_path: str | Path) -> list[GraphSample]:
                 split=row["split"],
                 target_clock_mhz=float(row["target_clock_mhz"]),
                 node_ids=list(node_ids),
+                node_feature_names=list(graph.get("node_feature_names", [])),
+                edge_feature_names=list(graph.get("edge_feature_names", [])),
                 node_features=node_features,
                 edge_index=edge_index,
                 edge_features=edge_features,
@@ -288,6 +292,8 @@ def train_and_evaluate_gnn(
             message_passing_steps=message_passing_steps,
             regression_target=regression_target,
             model_variant=model_variant,
+            node_feature_names=split_samples["train"][0].node_feature_names,
+            edge_feature_names=split_samples["train"][0].edge_feature_names,
         )
     return metrics
 
@@ -339,6 +345,7 @@ def predict_gnn_graph(
 ) -> dict[str, Any]:
     bundle = _load_model_bundle(model_path)
     graph = json.loads(Path(graph_path).read_text(encoding="utf-8"))
+    _validate_graph_bundle_compatibility(bundle, graph)
     node_ids, node_features, edge_index, edge_features = _graph_tensors(graph)
     resolved_design_id = design_id or str(graph.get("design_id", Path(graph_path).stem))
     sample = GraphSample(
@@ -347,6 +354,8 @@ def predict_gnn_graph(
         split="predict",
         target_clock_mhz=float(target_clock_mhz),
         node_ids=list(node_ids),
+        node_feature_names=list(graph.get("node_feature_names", [])),
+        edge_feature_names=list(graph.get("edge_feature_names", [])),
         node_features=node_features,
         edge_index=edge_index,
         edge_features=edge_features,
@@ -825,6 +834,8 @@ def _save_model_bundle(
     message_passing_steps: int,
     regression_target: str,
     model_variant: str,
+    node_feature_names: list[str],
+    edge_feature_names: list[str],
 ) -> None:
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -841,6 +852,8 @@ def _save_model_bundle(
             "message_passing_steps": message_passing_steps,
             "regression_target": regression_target,
             "model_variant": model_variant,
+            "node_feature_names": node_feature_names,
+            "edge_feature_names": edge_feature_names,
         },
         output_path,
     )
@@ -860,6 +873,34 @@ def _load_model_bundle(path: str | Path) -> dict[str, Any]:
     model.load_state_dict(bundle["state_dict"])
     model.eval()
     return bundle | {"model": model}
+
+
+def _validate_graph_bundle_compatibility(
+    bundle: dict[str, Any],
+    graph: dict[str, Any],
+) -> None:
+    node_feature_count = len(graph.get("node_features", [[]])[0])
+    edge_feature_count = _edge_feature_count(graph)
+    if node_feature_count != int(bundle["node_feature_count"]):
+        raise ValueError(
+            "Graph node feature width does not match the saved model bundle: "
+            f"{node_feature_count} != {bundle['node_feature_count']}."
+        )
+    if edge_feature_count != int(bundle["edge_feature_count"]):
+        raise ValueError(
+            "Graph edge feature width does not match the saved model bundle: "
+            f"{edge_feature_count} != {bundle['edge_feature_count']}."
+        )
+
+    graph_node_names = graph.get("node_feature_names")
+    bundle_node_names = bundle.get("node_feature_names")
+    if graph_node_names and bundle_node_names and graph_node_names != bundle_node_names:
+        raise ValueError("Graph node feature schema does not match the saved model bundle.")
+
+    graph_edge_names = graph.get("edge_feature_names")
+    bundle_edge_names = bundle.get("edge_feature_names")
+    if graph_edge_names and bundle_edge_names and graph_edge_names != bundle_edge_names:
+        raise ValueError("Graph edge feature schema does not match the saved model bundle.")
 
 
 def _validate_regression_target(regression_target: str) -> None:
