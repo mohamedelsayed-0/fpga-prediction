@@ -5,6 +5,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from fpga_prediction.identifiers import frequency_dir_name, sample_id_for_row
+
 BASE_NODE_FEATURE_NAMES = [
     "fanin",
     "fanout",
@@ -149,7 +151,7 @@ def write_graphs_from_runs(
         if not line.strip():
             continue
         row = json.loads(line)
-        sample_id = _sample_id_for_row(row)
+        sample_id = sample_id_for_row(row)
         netlist_path = _find_run_netlist(
             roots,
             design_id=row["design_id"],
@@ -370,15 +372,6 @@ def _is_lut_node(node: dict[str, Any]) -> bool:
     return node.get("cell_type") in {"SB_LUT4", "ICESTORM_LC"}
 
 
-def _sample_id_for_row(row: dict[str, Any]) -> str:
-    suffix = str(row["target_clock_mhz"]).replace(".", "p")
-    sample_id = f"{row['design_id']}@{suffix}mhz"
-    route_seed = row.get("metadata", {}).get("route_seed")
-    if route_seed is not None:
-        sample_id += f"@seed{route_seed}"
-    return sample_id
-
-
 def _find_run_netlist(
     sweep_roots: list[Path],
     *,
@@ -387,7 +380,7 @@ def _find_run_netlist(
     route_seed: int | None,
     netlist_name: str,
 ) -> Path:
-    frequency_dir = _frequency_dir_name(target_clock_mhz)
+    frequency_dir = frequency_dir_name(target_clock_mhz)
     relative_dir = Path(frequency_dir) / design_id
     if route_seed is not None:
         relative_dir = Path(f"seed_{route_seed}") / relative_dir
@@ -401,13 +394,6 @@ def _find_run_netlist(
     if route_seed is not None:
         sample_id += f"@seed{route_seed}"
     raise FileNotFoundError(f"Missing '{netlist_name}' for sample '{sample_id}'.")
-
-
-def _frequency_dir_name(frequency_mhz: float) -> str:
-    frequency = float(frequency_mhz)
-    if frequency.is_integer():
-        return f"{int(frequency)}mhz"
-    return f"{str(frequency).replace('.', 'p')}mhz"
 
 
 def _bel_coordinate(cell: dict[str, Any], *, axis: str) -> int:

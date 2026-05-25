@@ -9,6 +9,7 @@ from typing import Any
 
 from .dataset import read_jsonl
 from .graph import summarize_graph
+from .identifiers import route_seed, sample_id
 
 
 def write_graph_sample_manifest(
@@ -36,11 +37,11 @@ def write_graph_sample_manifest(
     with output.open("w", encoding="utf-8") as handle:
         for row in rows:
             design_id = row["design_id"]
-            route_seed = _route_seed(row)
-            sample_id = _sample_id(design_id, row["target_clock_mhz"], route_seed)
-            graph_path = _graph_path_for_row(graphs, design_id, sample_id)
+            seed = route_seed(row)
+            graph_sample_id = sample_id(design_id, row["target_clock_mhz"], seed)
+            graph_path = _graph_path_for_row(graphs, design_id, graph_sample_id)
             if graph_path is None:
-                raise ValueError(f"Missing graph for sample '{sample_id}'.")
+                raise ValueError(f"Missing graph for sample '{graph_sample_id}'.")
             timing = row["timing"]
             if timing["wns_ns"] is None or timing["timing_met"] is None:
                 raise ValueError(f"Missing timing labels for design '{design_id}'.")
@@ -71,14 +72,14 @@ def write_graph_sample_manifest(
                 continue
             routing = row.get("routing", {})
             sample = {
-                "sample_id": sample_id,
+                "sample_id": graph_sample_id,
                 "design_id": design_id,
                 "family": design_metadata[design_id]["family"],
                 "split": split,
                 "split_strategy": split_strategy,
                 "graph_stage": graph_stage,
                 "graph_path": relative_graph_path,
-                "route_seed": route_seed,
+                "route_seed": seed,
                 "target_clock_mhz": row["target_clock_mhz"],
                 "labels": {
                     "wns_ns": timing["wns_ns"],
@@ -222,18 +223,6 @@ def _stable_rank(seed: int, family: str, design_id: str) -> str:
     return hashlib.sha256(f"{seed}:{family}:{design_id}".encode()).hexdigest()
 
 
-def _sample_id(
-    design_id: str,
-    target_clock_mhz: float,
-    route_seed: int | None = None,
-) -> str:
-    suffix = str(target_clock_mhz).replace(".", "p")
-    sample_id = f"{design_id}@{suffix}mhz"
-    if route_seed is not None:
-        sample_id += f"@seed{route_seed}"
-    return sample_id
-
-
 def _graph_node_ids(graph: dict[str, Any]) -> set[str]:
     if "node_ids" in graph:
         return set(graph["node_ids"])
@@ -247,6 +236,3 @@ def _graph_path_for_row(
 ) -> Path | None:
     return graphs.get(sample_id) or graphs.get(design_id)
 
-
-def _route_seed(row: dict[str, Any]) -> int | None:
-    return row.get("metadata", {}).get("route_seed")

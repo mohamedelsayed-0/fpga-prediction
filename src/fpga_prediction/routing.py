@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from fpga_prediction.dataset import read_jsonl
+from fpga_prediction.identifiers import run_directory
 from fpga_prediction.parsers.nextpnr import parse_nextpnr_log_routing
 
 ROUTING_LABELS = ("congestion_score", "routing_overflow", "wire_utilization")
@@ -84,23 +85,16 @@ def _find_run_file(
     route_seed: int | None,
     file_name: str,
 ) -> Path | None:
-    frequency_dir = _frequency_dir_name(target_clock_mhz)
-    relative_dir = Path(frequency_dir) / design_id
-    if route_seed is not None:
-        relative_dir = Path(f"seed_{route_seed}") / relative_dir
-
     for root in sweep_roots:
-        candidate = root / relative_dir / file_name
+        candidate = run_directory(
+            root,
+            design_id=design_id,
+            target_clock_mhz=target_clock_mhz,
+            route_seed=route_seed,
+        ) / file_name
         if candidate.exists():
             return candidate
     return None
-
-
-def _frequency_dir_name(frequency_mhz: float) -> str:
-    frequency = float(frequency_mhz)
-    if frequency.is_integer():
-        return f"{int(frequency)}mhz"
-    return f"{str(frequency).replace('.', 'p')}mhz"
 
 
 def _write_dict_jsonl(path: str | Path, rows: list[dict[str, Any]]) -> None:

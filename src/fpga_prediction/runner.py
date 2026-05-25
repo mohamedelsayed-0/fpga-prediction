@@ -13,6 +13,7 @@ from fpga_prediction.flows import (
     vivado_batch_command,
     yosys_ice40_command,
 )
+from fpga_prediction.identifiers import frequency_dir_name, run_key
 from fpga_prediction.ingest import build_nextpnr_run_record, build_run_record
 from fpga_prediction.models import FpgaRunRecord
 
@@ -80,12 +81,12 @@ def run_openflow_corpus(
                 "is missing target_clock_mhz."
             )
         design_dir = root / Path(entry["rtl_path"]).parent
-        run_key = _run_key(
+        sample_key = run_key(
             entry["design_id"],
             entry["target_clock_mhz"],
             route_seed=route_seed,
         )
-        if skip_run_keys is not None and run_key in skip_run_keys:
+        if skip_run_keys is not None and sample_key in skip_run_keys:
             print(
                 f"[openflow] skipping {entry['design_id']} @ {entry['target_clock_mhz']:.3f} MHz",
                 flush=True,
@@ -151,7 +152,7 @@ def run_openflow_corpus(
         append_jsonl(output_path, record)
         records.append(record)
         if skip_run_keys is not None:
-            skip_run_keys.add(run_key)
+            skip_run_keys.add(sample_key)
 
     return records
 
@@ -245,17 +246,10 @@ def _read_optional_text(path: Path) -> str | None:
     return path.read_text(encoding="utf-8")
 
 
-def _frequency_dir_name(frequency_mhz: float) -> str:
-    frequency = float(frequency_mhz)
-    if frequency.is_integer():
-        return f"{int(frequency)}mhz"
-    return f"{str(frequency).replace('.', 'p')}mhz"
-
-
 def _sweep_corpus_dir(root: Path, frequency_mhz: float, *, route_seed: int | None) -> Path:
     if route_seed is None:
-        return root / _frequency_dir_name(frequency_mhz)
-    return root / f"seed_{route_seed}" / _frequency_dir_name(frequency_mhz)
+        return root / frequency_dir_name(frequency_mhz)
+    return root / f"seed_{route_seed}" / frequency_dir_name(frequency_mhz)
 
 
 def _existing_run_keys(path: str | Path) -> set[tuple[str, float, int | None]]:
@@ -263,7 +257,7 @@ def _existing_run_keys(path: str | Path) -> set[tuple[str, float, int | None]]:
     if not dataset_path.exists():
         return set()
     return {
-        _run_key(
+        run_key(
             row["design_id"],
             row["target_clock_mhz"],
             route_seed=row.get("metadata", {}).get("route_seed"),
@@ -274,12 +268,3 @@ def _existing_run_keys(path: str | Path) -> set[tuple[str, float, int | None]]:
             if line.strip()
         )
     }
-
-
-def _run_key(
-    design_id: str,
-    target_clock_mhz: float,
-    *,
-    route_seed: int | None,
-) -> tuple[str, float, int | None]:
-    return design_id, float(target_clock_mhz), route_seed

@@ -7,6 +7,7 @@ from typing import Any
 
 from .dataset import read_jsonl
 from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph
+from .identifiers import route_seed
 
 ROUTING_LABELS = ("congestion_score", "routing_overflow", "wire_utilization")
 
@@ -21,7 +22,7 @@ def audit_dataset(
         (
             row["design_id"],
             row["target_clock_mhz"],
-            _route_seed(row),
+            route_seed(row),
         )
         for row in rows
     )
@@ -34,7 +35,7 @@ def audit_dataset(
         "design" not in row.get("metadata", {}) for row in rows
     )
     label_balance = Counter(str(row["timing"]["timing_met"]) for row in rows)
-    route_seed_rows = Counter(str(_route_seed(row)) for row in rows)
+    route_seed_rows = Counter(str(route_seed(row)) for row in rows)
     seed_variation = _seed_variation(rows)
     routing_label_rows = _routing_label_rows(
         row.get("routing", {})
@@ -226,10 +227,6 @@ def audit_graph_summary_features(sample_manifest_path: str | Path) -> dict[str, 
         },
     }
 
-def _route_seed(row: dict[str, Any]) -> int | None:
-    return row.get("metadata", {}).get("route_seed")
-
-
 def _routing_label_rows(rows: Any) -> dict[str, int]:
     counters = {label: 0 for label in ROUTING_LABELS}
     for row in rows:
@@ -273,7 +270,7 @@ def _seed_variation(rows: list[dict[str, Any]]) -> dict[str, float | int | None]
         wns = row["timing"]["wns_ns"]
         if wns is not None:
             wns_by_design_and_clock[key].append(float(wns))
-        seeds_by_design_and_clock[key].add(_route_seed(row))
+        seeds_by_design_and_clock[key].add(route_seed(row))
 
     ranges = [
         max(wns_values) - min(wns_values)

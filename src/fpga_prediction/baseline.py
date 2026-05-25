@@ -19,6 +19,7 @@ from sklearn.metrics import (
 from sklearn.model_selection import GroupKFold
 
 from .dataset import read_jsonl
+from .identifiers import sample_id_for_row
 
 FEATURE_COLUMNS = [
     "target_clock_mhz",
@@ -57,7 +58,7 @@ def load_feature_frame(path: str | Path) -> pd.DataFrame:
     for row in rows:
         flattened.append(
             {
-                "sample_id": _sample_id_for_row(row),
+                "sample_id": sample_id_for_row(row),
                 "design_id": row["design_id"],
                 "family": row.get("metadata", {}).get("design", {}).get("family"),
                 "target_clock_mhz": row["target_clock_mhz"],
@@ -1174,15 +1175,6 @@ def _wns_from_delay(target_clock_mhz: pd.Series, delay_pred: Any) -> Any:
 def _timing_probability_from_delay(target_clock_mhz: pd.Series, delay_pred: Any) -> Any:
     # Monotonic score for ROC-AUC: larger margin implies higher pass likelihood.
     return _wns_from_delay(target_clock_mhz, delay_pred)
-
-
-def _sample_id_for_row(row: dict[str, Any]) -> str:
-    suffix = str(row["target_clock_mhz"]).replace(".", "p")
-    sample_id = f"{row['design_id']}@{suffix}mhz"
-    route_seed = row.get("metadata", {}).get("route_seed")
-    if route_seed is not None:
-        sample_id += f"@seed{route_seed}"
-    return sample_id
 
 
 def _is_lut_node(node: dict[str, Any]) -> bool:
