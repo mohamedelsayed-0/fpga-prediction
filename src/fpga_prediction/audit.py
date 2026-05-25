@@ -16,6 +16,7 @@ def audit_dataset(
     dataset_path: str | Path,
     *,
     graph_dir: str | Path | None = None,
+    required_routing_labels: list[str] | None = None,
 ) -> dict[str, Any]:
     rows = read_jsonl(dataset_path)
     duplicate_counter = Counter(
@@ -41,6 +42,10 @@ def audit_dataset(
         row.get("routing", {})
         for row in rows
     )
+    missing_required_routing_label_rows = {
+        label: sum(row.get("routing", {}).get(label) is None for row in rows)
+        for label in required_routing_labels or []
+    }
 
     frequency_rows: dict[float, dict[str, int]] = defaultdict(
         lambda: {"rows": 0, "pass": 0, "fail": 0}
@@ -84,6 +89,9 @@ def audit_dataset(
         issues.append("missing_design_metadata")
     if graph_coverage and graph_coverage["missing"]:
         issues.append("missing_graphs")
+    for label, missing_rows in missing_required_routing_label_rows.items():
+        if missing_rows:
+            issues.append(f"missing_required_routing_label:{label}")
 
     return {
         "rows": len(rows),
@@ -95,6 +103,7 @@ def audit_dataset(
         "route_seed_rows": dict(sorted(route_seed_rows.items())),
         "seed_variation": seed_variation,
         "routing_label_rows": routing_label_rows,
+        "missing_required_routing_label_rows": missing_required_routing_label_rows,
         "frequency_rows": {
             str(freq): counts for freq, counts in sorted(frequency_rows.items())
         },

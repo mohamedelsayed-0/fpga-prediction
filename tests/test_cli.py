@@ -386,6 +386,31 @@ class CliTests(unittest.TestCase):
             log_name="router.log",
         )
 
+    def test_audit_dataset_command_accepts_required_routing_labels(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "audit-dataset",
+                "--dataset",
+                "runs.jsonl",
+                "--graphs-dir",
+                "graphs",
+                "--required-routing-labels",
+                "congestion_score",
+            ],
+        ), patch(
+            "fpga_prediction.cli.audit_dataset",
+            return_value={},
+        ) as audit:
+            main()
+
+        audit.assert_called_once_with(
+            Path("runs.jsonl"),
+            graph_dir=Path("graphs"),
+            required_routing_labels=["congestion_score"],
+        )
+
     def test_audit_samples_command_accepts_required_labels(self) -> None:
         with patch(
             "sys.argv",

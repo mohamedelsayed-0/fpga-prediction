@@ -40,6 +40,45 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(audit["routing_label_rows"]["congestion_score"], 1)
         self.assertEqual(audit["routing_label_rows"]["wire_utilization"], 0)
 
+    def test_audit_dataset_can_require_routing_labels(self) -> None:
+        rows = [
+            {
+                "design_id": "a",
+                "target_clock_mhz": 100.0,
+                "metadata": {"design": {"family": "demo"}},
+                "timing": {"wns_ns": 1.0, "timing_met": True},
+                "routing": {"congestion_score": 0.1},
+            },
+            {
+                "design_id": "b",
+                "target_clock_mhz": 100.0,
+                "metadata": {"design": {"family": "demo"}},
+                "timing": {"wns_ns": -1.0, "timing_met": False},
+                "routing": {"congestion_score": None},
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "runs.jsonl"
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            audit = audit_dataset(
+                path,
+                required_routing_labels=["congestion_score"],
+            )
+
+        self.assertFalse(audit["ready_for_graph_training"])
+        self.assertEqual(
+            audit["missing_required_routing_label_rows"],
+            {"congestion_score": 1},
+        )
+        self.assertIn(
+            "missing_required_routing_label:congestion_score",
+            audit["issues"],
+        )
+
     def test_audit_graph_samples_reports_mapping_and_split_safety(self) -> None:
         rows = [
             {

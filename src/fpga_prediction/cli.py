@@ -359,6 +359,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit_parser.add_argument("--dataset", required=True, type=Path)
     audit_parser.add_argument("--graphs-dir", type=Path)
+    audit_parser.add_argument("--required-routing-labels", nargs="+")
 
     sample_audit_parser = subparsers.add_parser(
         "audit-samples",
@@ -804,7 +805,11 @@ def main() -> None:
     elif args.command == "audit-dataset":
         print(
             json.dumps(
-                audit_dataset(args.dataset, graph_dir=args.graphs_dir),
+                audit_dataset(
+                    args.dataset,
+                    graph_dir=args.graphs_dir,
+                    required_routing_labels=args.required_routing_labels,
+                ),
                 indent=2,
                 sort_keys=True,
             )
