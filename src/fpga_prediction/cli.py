@@ -359,7 +359,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit_parser.add_argument("--dataset", required=True, type=Path)
     audit_parser.add_argument("--graphs-dir", type=Path)
-    audit_parser.add_argument("--required-routing-labels", nargs="+")
+    audit_parser.add_argument(
+        "--required-routing-labels",
+        nargs="+",
+        choices=["congestion_score", "routing_overflow", "wire_utilization"],
+    )
 
     sample_audit_parser = subparsers.add_parser(
         "audit-samples",

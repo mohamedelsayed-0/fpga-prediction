@@ -18,6 +18,7 @@ def audit_dataset(
     graph_dir: str | Path | None = None,
     required_routing_labels: list[str] | None = None,
 ) -> dict[str, Any]:
+    _validate_routing_labels(required_routing_labels or [])
     rows = read_jsonl(dataset_path)
     duplicate_counter = Counter(
         (
@@ -243,6 +244,14 @@ def _routing_label_rows(rows: Any) -> dict[str, int]:
             if row.get(label) is not None:
                 counters[label] += 1
     return counters
+
+
+def _validate_routing_labels(labels: list[str]) -> None:
+    unsupported = sorted(set(labels) - set(ROUTING_LABELS))
+    if unsupported:
+        expected = ", ".join(ROUTING_LABELS)
+        actual = ", ".join(unsupported)
+        raise ValueError(f"Unsupported routing label(s): {actual}. Expected: {expected}.")
 
 
 def _graph_summary_features(

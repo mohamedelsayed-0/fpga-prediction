@@ -79,6 +79,14 @@ class AuditTests(unittest.TestCase):
             audit["issues"],
         )
 
+    def test_audit_dataset_rejects_unknown_required_routing_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "runs.jsonl"
+            path.write_text("", encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "Unsupported routing label"):
+                audit_dataset(path, required_routing_labels=["typo_label"])
+
     def test_audit_graph_samples_reports_mapping_and_split_safety(self) -> None:
         rows = [
             {
