@@ -372,6 +372,7 @@ class CliTests(unittest.TestCase):
                 "enriched.jsonl",
                 "--log-name",
                 "router.log",
+                "--overwrite",
             ],
         ), patch(
             "fpga_prediction.cli.backfill_routing_labels",
@@ -384,6 +385,7 @@ class CliTests(unittest.TestCase):
             [Path("sweep_a"), Path("sweep_b")],
             Path("enriched.jsonl"),
             log_name="router.log",
+            overwrite=True,
         )
 
     def test_audit_dataset_command_accepts_required_routing_labels(self) -> None:

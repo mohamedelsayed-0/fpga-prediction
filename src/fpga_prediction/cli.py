@@ -231,6 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     routing_backfill_parser.add_argument("--output", required=True, type=Path)
     routing_backfill_parser.add_argument("--log-name", default="nextpnr.log")
+    routing_backfill_parser.add_argument("--overwrite", action="store_true")
 
     cross_family_parser = subparsers.add_parser(
         "evaluate-cross-family",
@@ -706,6 +707,7 @@ def main() -> None:
                     args.sweep_roots,
                     args.output,
                     log_name=args.log_name,
+                    overwrite=args.overwrite,
                 ),
                 indent=2,
                 sort_keys=True,

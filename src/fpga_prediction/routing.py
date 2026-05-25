@@ -17,6 +17,7 @@ def backfill_routing_labels(
     output_path: str | Path,
     *,
     log_name: str = "nextpnr.log",
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     roots = [Path(root) for root in sweep_roots]
     rows = read_jsonl(dataset_path)
@@ -27,7 +28,7 @@ def backfill_routing_labels(
     empty_metric_rows = 0
 
     for row in rows:
-        if _has_routing_labels(row):
+        if _has_routing_labels(row) and not overwrite:
             existing_rows += 1
             enriched_rows.append(row)
             continue
