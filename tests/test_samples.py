@@ -157,6 +157,30 @@ class SampleManifestTests(unittest.TestCase):
         self.assertEqual([sample["split"] for sample in samples], ["train", "val", "test"])
         self.assertTrue(all(sample["graph_stage"] == "pre-route" for sample in samples))
 
+    def test_write_graph_sample_manifest_resolves_relative_graph_dirs(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmpdir:
+            root = Path(tmpdir)
+            dataset_path = root / "runs.jsonl"
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            dataset_path.write_text(
+                json.dumps(make_run("a", "demo", 100.0)) + "\n",
+                encoding="utf-8",
+            )
+            (graph_dir / "a.json").write_text(
+                '{"design_id":"demo","node_ids":["a","b"],"node_features":[],"edge_index":[[],[]],"edge_features":[]}',
+                encoding="utf-8",
+            )
+
+            output = write_graph_sample_manifest(
+                dataset_path,
+                Path(root.name) / "graphs",
+                root / "out" / "samples.jsonl",
+            )
+            sample = json.loads(output.read_text(encoding="utf-8"))
+
+        self.assertEqual(sample["graph_path"], "../graphs/a.json")
+
     def test_write_graph_sample_manifest_supports_strict_design_frequency_holdouts(self) -> None:
         rows = [
             make_run(design_id, "demo", frequency)

@@ -25,11 +25,13 @@ def write_graph_sample_manifest(
     test_families: list[str] | None = None,
 ) -> Path:
     rows = read_jsonl(dataset_path)
-    graphs = {path.stem: path for path in Path(graph_dir).glob("*.json")}
+    graph_root = Path(graph_dir).resolve()
+    graphs = {path.stem: path for path in graph_root.glob("*.json")}
     design_metadata = _design_metadata(rows)
     design_splits = _assign_grouped_splits(design_metadata, seed=seed)
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
+    output_parent = output.parent.resolve()
 
     with output.open("w", encoding="utf-8") as handle:
         for row in rows:
@@ -43,7 +45,7 @@ def write_graph_sample_manifest(
             if timing["wns_ns"] is None or timing["timing_met"] is None:
                 raise ValueError(f"Missing timing labels for design '{design_id}'.")
 
-            relative_graph_path = os.path.relpath(graph_path, output.parent)
+            relative_graph_path = os.path.relpath(graph_path.resolve(), output_parent)
             graph = json.loads(graph_path.read_text(encoding="utf-8"))
             graph_node_ids = _graph_node_ids(graph)
             critical_path_cells = row.get("metadata", {}).get("critical_path", {}).get(

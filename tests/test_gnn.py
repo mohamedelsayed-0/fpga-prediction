@@ -187,6 +187,80 @@ class GnnTests(unittest.TestCase):
             self.assertEqual(graph_prediction["prediction"]["sample_id"], "c-new")
             self.assertNotIn("actual", graph_prediction["prediction"])
 
+    def test_train_and_evaluate_gnn_supports_routing_regression_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            for design_id in ("a", "b", "c"):
+                (graph_dir / f"{design_id}.json").write_text(
+                    json.dumps(
+                        {
+                            "design_id": design_id,
+                            "node_features": [[1, 0], [0, 1]],
+                            "edge_index": [[0], [1]],
+                            "edge_features": [[1]],
+                            "node_ids": ["n0", "n1"],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+            manifest_path = root / "samples.jsonl"
+            manifest_path.write_text(
+                "\n".join(
+                    json.dumps(row)
+                    for row in [
+                        _sample_row(
+                            "a",
+                            "train",
+                            100.0,
+                            1.0,
+                            congestion_score=0.1,
+                        ),
+                        _sample_row(
+                            "a",
+                            "train",
+                            200.0,
+                            -1.0,
+                            congestion_score=0.2,
+                        ),
+                        _sample_row(
+                            "b",
+                            "val",
+                            100.0,
+                            0.5,
+                            congestion_score=0.3,
+                        ),
+                        _sample_row(
+                            "c",
+                            "test",
+                            200.0,
+                            -0.5,
+                            congestion_score=0.4,
+                        ),
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            model_path = root / "routing.pt"
+
+            metrics = train_and_evaluate_gnn(
+                manifest_path,
+                hidden_dim=4,
+                message_passing_steps=1,
+                epochs=1,
+                regression_target="congestion_score",
+                model_output_path=model_path,
+            )
+            predictions = predict_gnn(model_path, manifest_path)
+
+        self.assertEqual(metrics["regression_target"], "congestion_score")
+        self.assertIn("mae", metrics["splits"]["test"])
+        self.assertEqual(predictions["model"]["regression_target"], "congestion_score")
+        self.assertIn("predicted_congestion_score", predictions["predictions"][0])
+        self.assertIn("congestion_score", predictions["predictions"][0]["actual"])
+
     def test_predict_gnn_graph_rejects_incompatible_feature_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -547,7 +621,15 @@ class GnnTests(unittest.TestCase):
             train_and_evaluate_gnn_multiseed_ablation("samples.jsonl", seeds=[])
 
 
-def _sample_row(design_id: str, split: str, target_clock_mhz: float, wns_ns: float) -> dict:
+def _sample_row(
+    design_id: str,
+    split: str,
+    target_clock_mhz: float,
+    wns_ns: float,
+    *,
+    congestion_score: float | None = None,
+) -> dict:
+    routing_score = congestion_score if congestion_score is not None else abs(wns_ns) / 10.0
     return {
         "sample_id": f"{design_id}@{target_clock_mhz}",
         "design_id": design_id,
@@ -559,6 +641,9 @@ def _sample_row(design_id: str, split: str, target_clock_mhz: float, wns_ns: flo
             "wns_ns": wns_ns,
             "critical_path_delay_ns": (1000.0 / target_clock_mhz) - wns_ns,
             "timing_met": wns_ns >= 0,
+            "congestion_score": routing_score,
+            "routing_overflow": max(0.0, -wns_ns),
+            "wire_utilization": routing_score * 2.0,
             "critical_path_cells": [],
             "critical_path_unmapped_cells": [],
         },

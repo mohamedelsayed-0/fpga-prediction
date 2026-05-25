@@ -40,6 +40,7 @@ from fpga_prediction.graph import (
     write_vectorized_graphs,
 )
 from fpga_prediction.gnn import (
+    REGRESSION_TARGETS,
     predict_gnn,
     predict_gnn_graph,
     train_and_evaluate_gnn,
@@ -381,7 +382,11 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_parser.add_argument("--message-passing-steps", type=int, default=2)
     gnn_parser.add_argument("--learning-rate", type=float, default=1e-3)
     gnn_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
-    gnn_parser.add_argument("--regression-target", choices=["wns", "delay"], default="wns")
+    gnn_parser.add_argument(
+        "--regression-target",
+        choices=list(REGRESSION_TARGETS),
+        default="wns",
+    )
     gnn_parser.add_argument(
         "--model-variant",
         choices=["gnn", "summary-only", "hybrid", "residual-hybrid"],
@@ -429,7 +434,7 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_ablation_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
     gnn_ablation_parser.add_argument(
         "--regression-target",
-        choices=["wns", "delay"],
+        choices=list(REGRESSION_TARGETS),
         default="wns",
     )
     gnn_ablation_parser.add_argument("--patience", type=int)
@@ -453,7 +458,7 @@ def build_parser() -> argparse.ArgumentParser:
     gnn_multiseed_parser.add_argument("--critical-path-loss-weight", type=float, default=0.1)
     gnn_multiseed_parser.add_argument(
         "--regression-target",
-        choices=["wns", "delay"],
+        choices=list(REGRESSION_TARGETS),
         default="wns",
     )
     gnn_multiseed_parser.add_argument("--patience", type=int)
@@ -490,7 +495,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     gnn_cross_frequency_parser.add_argument(
         "--regression-target",
-        choices=["wns", "delay"],
+        choices=list(REGRESSION_TARGETS),
         default="wns",
     )
     gnn_cross_frequency_parser.add_argument(

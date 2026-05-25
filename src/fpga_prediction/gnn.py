@@ -15,6 +15,12 @@ from torch_geometric.nn import GINEConv, global_mean_pool
 from .graph import GRAPH_SUMMARY_FEATURE_NAMES, summarize_graph, vectorize_graph
 
 MODEL_VARIANTS = ("gnn", "summary-only", "hybrid", "residual-hybrid")
+ROUTING_REGRESSION_TARGETS = (
+    "congestion_score",
+    "routing_overflow",
+    "wire_utilization",
+)
+REGRESSION_TARGETS = ("wns", "delay") + ROUTING_REGRESSION_TARGETS
 
 
 @dataclass(frozen=True)
@@ -33,6 +39,9 @@ class GraphSample:
     graph_summary_features: Tensor
     wns_ns: Tensor
     critical_path_delay_ns: Tensor
+    congestion_score: Tensor
+    routing_overflow: Tensor
+    wire_utilization: Tensor
     timing_met: Tensor
     critical_path_mask: Tensor
 
@@ -202,6 +211,18 @@ def load_graph_samples(sample_manifest_path: str | Path) -> list[GraphSample]:
                 wns_ns=torch.tensor(row["labels"]["wns_ns"], dtype=torch.float32),
                 critical_path_delay_ns=torch.tensor(
                     _critical_path_delay(row),
+                    dtype=torch.float32,
+                ),
+                congestion_score=torch.tensor(
+                    _optional_label(row, "congestion_score"),
+                    dtype=torch.float32,
+                ),
+                routing_overflow=torch.tensor(
+                    _optional_label(row, "routing_overflow"),
+                    dtype=torch.float32,
+                ),
+                wire_utilization=torch.tensor(
+                    _optional_label(row, "wire_utilization"),
                     dtype=torch.float32,
                 ),
                 timing_met=torch.tensor(
@@ -376,6 +397,9 @@ def predict_gnn_graph(
         ),
         wns_ns=torch.tensor(0.0, dtype=torch.float32),
         critical_path_delay_ns=torch.tensor(0.0, dtype=torch.float32),
+        congestion_score=torch.tensor(0.0, dtype=torch.float32),
+        routing_overflow=torch.tensor(0.0, dtype=torch.float32),
+        wire_utilization=torch.tensor(0.0, dtype=torch.float32),
         timing_met=torch.tensor(0.0, dtype=torch.float32),
         critical_path_mask=torch.zeros(len(node_ids), dtype=torch.float32),
     )
@@ -585,7 +609,10 @@ def _evaluate_split(
                 regression_target=regression_target,
             )
             absolute_errors.append(
-                abs(prediction["predicted_wns_ns"] - float(sample.wns_ns))
+                abs(
+                    prediction["predicted_regression_value"]
+                    - float(_sample_regression_target(sample, regression_target))
+                )
             )
             timing_pred = float(prediction["predicted_timing_met"])
             correct.append(timing_pred == float(sample.timing_met))
@@ -627,18 +654,30 @@ def _predict_sample(
         "sample_id": sample.sample_id,
         "design_id": sample.design_id,
         "target_clock_mhz": sample.target_clock_mhz,
-        "predicted_wns_ns": raw["predicted_wns_ns"],
-        "predicted_delay_ns": raw["predicted_delay_ns"],
+        "regression_target": raw["regression_target"],
+        "predicted_regression_value": raw["predicted_regression_value"],
         "timing_probability": raw["timing_probability"],
         "predicted_timing_met": raw["predicted_timing_met"],
         "predicted_critical_path_cells": predicted_path_cells,
     }
+    if raw["predicted_wns_ns"] is not None:
+        prediction["predicted_wns_ns"] = raw["predicted_wns_ns"]
+    if raw["predicted_delay_ns"] is not None:
+        prediction["predicted_delay_ns"] = raw["predicted_delay_ns"]
+    if raw["regression_target"] in ROUTING_REGRESSION_TARGETS:
+        prediction[f"predicted_{raw['regression_target']}"] = raw[
+            "predicted_regression_value"
+        ]
     if include_actual:
+        actual_target = _sample_regression_target(sample, regression_target)
         prediction["actual"] = {
             "wns_ns": float(sample.wns_ns),
             "critical_path_delay_ns": float(sample.critical_path_delay_ns),
+            "regression_target": float(actual_target),
             "timing_met": bool(sample.timing_met),
         }
+        if regression_target in ROUTING_REGRESSION_TARGETS:
+            prediction["actual"][regression_target] = float(actual_target)
     return prediction
 
 
@@ -656,22 +695,30 @@ def _raw_prediction(
         _normalize_global_features(sample.global_features, stats),
         _normalize_summary_features(sample.graph_summary_features, stats),
     )
-    predicted_wns = _predicted_wns(
-        wns_pred,
-        sample,
-        stats=stats,
-        regression_target=regression_target,
-    )
-    predicted_delay = _predicted_delay(
-        wns_pred,
-        sample,
-        stats=stats,
-        regression_target=regression_target,
-    )
+    predicted_target = _denormalize_target(wns_pred, stats)
+    predicted_wns = None
+    predicted_delay = None
+    if regression_target in {"wns", "delay"}:
+        predicted_wns = _predicted_wns(
+            wns_pred,
+            sample,
+            stats=stats,
+            regression_target=regression_target,
+        )
+        predicted_delay = _predicted_delay(
+            wns_pred,
+            sample,
+            stats=stats,
+            regression_target=regression_target,
+        )
     timing_probability = torch.sigmoid(timing_logit)
     return {
-        "predicted_wns_ns": float(predicted_wns),
-        "predicted_delay_ns": float(predicted_delay),
+        "regression_target": regression_target,
+        "predicted_regression_value": float(predicted_target),
+        "predicted_wns_ns": float(predicted_wns) if predicted_wns is not None else None,
+        "predicted_delay_ns": (
+            float(predicted_delay) if predicted_delay is not None else None
+        ),
         "timing_probability": float(timing_probability),
         "predicted_timing_met": bool(timing_probability >= 0.5),
         "critical_path_probabilities": torch.sigmoid(critical_path_logits),
@@ -725,6 +772,13 @@ def _critical_path_delay(row: dict[str, Any]) -> float:
         value = (1000.0 / float(row["target_clock_mhz"])) - float(
             row["labels"]["wns_ns"]
         )
+    return float(value)
+
+
+def _optional_label(row: dict[str, Any], label: str) -> float:
+    value = row["labels"].get(label)
+    if value is None:
+        return float("nan")
     return float(value)
 
 
@@ -792,6 +846,14 @@ def _sample_regression_target(sample: GraphSample, regression_target: str) -> Te
         return sample.wns_ns
     if regression_target == "delay":
         return sample.critical_path_delay_ns
+    if regression_target in ROUTING_REGRESSION_TARGETS:
+        target = getattr(sample, regression_target)
+        if torch.isnan(target):
+            raise ValueError(
+                f"Sample '{sample.sample_id}' is missing regression target "
+                f"'{regression_target}'."
+            )
+        return target
     raise ValueError(f"Unsupported regression target: {regression_target}")
 
 
@@ -944,8 +1006,9 @@ def _validate_graph_bundle_compatibility(
 
 
 def _validate_regression_target(regression_target: str) -> None:
-    if regression_target not in {"wns", "delay"}:
-        raise ValueError("regression_target must be either 'wns' or 'delay'.")
+    if regression_target not in REGRESSION_TARGETS:
+        expected = "', '".join(REGRESSION_TARGETS)
+        raise ValueError(f"regression_target must be one of: '{expected}'.")
 
 
 def _validate_model_variant(model_variant: str) -> None:
