@@ -21,6 +21,7 @@ GRAPH_SUMMARY_FEATURE_NAMES = [
     "edge_count",
     "mean_fanin",
     "mean_fanout",
+    "lut_nodes",
     "ff_nodes",
     "carry_nodes",
     "mean_edge_distance",
@@ -260,6 +261,7 @@ def _summarize_raw_graph(graph: dict[str, Any]) -> dict[str, float]:
         edge_count=len(edges),
         fanin=[float(node.get("fanin", 0.0)) for node in nodes],
         fanout=[float(node.get("fanout", 0.0)) for node in nodes],
+        lut_nodes=sum(float(_is_lut_node(node)) for node in nodes),
         ff_nodes=sum(float(bool(node.get("is_ff", 0.0))) for node in nodes),
         carry_nodes=sum(float(bool(node.get("has_carry", 0.0))) for node in nodes),
         distances=[float(edge.get("manhattan_distance", 0.0)) for edge in edges],
@@ -281,6 +283,11 @@ def _summarize_vectorized_graph(graph: dict[str, Any]) -> dict[str, float]:
             _named_feature(features, node_names, "fanout", 1)
             for features in node_features
         ],
+        lut_nodes=sum(
+            _named_feature_or_zero(features, node_names, "cell_type=SB_LUT4")
+            + _named_feature_or_zero(features, node_names, "cell_type=ICESTORM_LC")
+            for features in node_features
+        ),
         ff_nodes=sum(
             _named_feature(features, node_names, "is_ff", 6)
             for features in node_features
@@ -310,6 +317,7 @@ def _summary_payload(
     edge_count: int,
     fanin: list[float],
     fanout: list[float],
+    lut_nodes: float,
     ff_nodes: float,
     carry_nodes: float,
     distances: list[float],
@@ -321,6 +329,7 @@ def _summary_payload(
         "edge_count": float(edge_count),
         "mean_fanin": sum(fanin) / node_count if node_count else 0.0,
         "mean_fanout": sum(fanout) / node_count if node_count else 0.0,
+        "lut_nodes": float(lut_nodes),
         "ff_nodes": float(ff_nodes),
         "carry_nodes": float(carry_nodes),
         "mean_edge_distance": sum(distances) / edge_count if edge_count else 0.0,
@@ -345,6 +354,20 @@ def _named_feature(
     if feature_names and feature_name in feature_names:
         return _feature(features, feature_names.index(feature_name))
     return _feature(features, fallback_index)
+
+
+def _named_feature_or_zero(
+    features: list[Any],
+    feature_names: list[str] | None,
+    feature_name: str,
+) -> float:
+    if feature_names and feature_name in feature_names:
+        return _feature(features, feature_names.index(feature_name))
+    return 0.0
+
+
+def _is_lut_node(node: dict[str, Any]) -> bool:
+    return node.get("cell_type") in {"SB_LUT4", "ICESTORM_LC"}
 
 
 def _sample_id_for_row(row: dict[str, Any]) -> str:

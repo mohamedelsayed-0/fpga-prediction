@@ -256,14 +256,25 @@ class GraphTests(unittest.TestCase):
         }
         schema = {
             "cell_types": ["ICESTORM_LC"],
-            "node_feature_names": [],
-            "edge_feature_names": [],
+            "node_feature_names": [
+                "fanin",
+                "fanout",
+                "input_ports",
+                "output_ports",
+                "bel_x",
+                "bel_y",
+                "is_ff",
+                "has_carry",
+                "cell_type=ICESTORM_LC",
+            ],
+            "edge_feature_names": ["width", "manhattan_distance"],
         }
 
         raw_summary = summarize_graph(graph)
         vectorized_summary = summarize_graph(vectorize_graph(graph, schema))
 
         self.assertEqual(raw_summary, vectorized_summary)
+        self.assertEqual(raw_summary["lut_nodes"], 2.0)
         self.assertEqual(raw_summary["ff_nodes"], 1.0)
         self.assertEqual(raw_summary["carry_nodes"], 1.0)
         self.assertEqual(raw_summary["placement_span_x"], 5.0)

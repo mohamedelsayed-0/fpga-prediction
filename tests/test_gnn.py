@@ -121,7 +121,7 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(len(loaded), 4)
         self.assertEqual(loaded[0].critical_path_mask.tolist(), [0.0, 0.0])
         self.assertEqual(loaded[0].target_clock_mhz, 100.0)
-        self.assertEqual(len(loaded[0].graph_summary_features), 10)
+        self.assertEqual(len(loaded[0].graph_summary_features), 11)
         self.assertEqual(metrics["rows"], 4)
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
