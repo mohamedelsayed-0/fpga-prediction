@@ -259,6 +259,14 @@ class GnnTests(unittest.TestCase):
         self.assertIn("mae", metrics["splits"]["test"])
         self.assertEqual(predictions["model"]["regression_target"], "congestion_score")
         self.assertIn("predicted_congestion_score", predictions["predictions"][0])
+        self.assertEqual(
+            predictions["predictions"][0]["actual"]["regression_target"],
+            "congestion_score",
+        )
+        self.assertAlmostEqual(
+            predictions["predictions"][0]["actual"]["regression_value"],
+            0.1,
+        )
         self.assertIn("congestion_score", predictions["predictions"][0]["actual"])
 
     def test_predict_gnn_graph_rejects_incompatible_feature_schema(self) -> None:

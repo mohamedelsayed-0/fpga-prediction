@@ -673,7 +673,8 @@ def _predict_sample(
         prediction["actual"] = {
             "wns_ns": float(sample.wns_ns),
             "critical_path_delay_ns": float(sample.critical_path_delay_ns),
-            "regression_target": float(actual_target),
+            "regression_target": regression_target,
+            "regression_value": float(actual_target),
             "timing_met": bool(sample.timing_met),
         }
         if regression_target in ROUTING_REGRESSION_TARGETS:
