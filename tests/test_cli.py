@@ -499,6 +499,25 @@ class CliTests(unittest.TestCase):
             model_output_path=Path("model.pt"),
         )
 
+    def test_train_gnn_command_accepts_routing_regression_target(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "train-gnn",
+                "--samples",
+                "samples.jsonl",
+                "--regression-target",
+                "congestion_score",
+            ],
+        ), patch(
+            "fpga_prediction.cli.train_and_evaluate_gnn",
+            return_value={},
+        ) as train:
+            main()
+
+        self.assertEqual(train.call_args.kwargs["regression_target"], "congestion_score")
+
     def test_predict_gnn_command_dispatches(self) -> None:
         with patch(
             "sys.argv",
