@@ -443,6 +443,63 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(prediction["model_kind"], "delay-aware-random-forest")
         self.assertIn("predicted_wns_ns", prediction)
 
+    def test_saved_delay_baseline_accepts_vectorized_graph_features(self) -> None:
+        rows = [
+            make_row("a", 100.0, 1.0),
+            make_row("b", 200.0, -1.0),
+        ]
+        graph = {
+            "design_id": "a",
+            "node_feature_names": [
+                "fanin",
+                "fanout",
+                "input_ports",
+                "output_ports",
+                "bel_x",
+                "bel_y",
+                "is_ff",
+                "has_carry",
+                "cell_type=SB_LUT4",
+            ],
+            "node_features": [[0, 1, 1, 1, 2, 3, 0, 0, 1]],
+            "edge_index": [[], []],
+            "edge_feature_names": ["width", "manhattan_distance"],
+            "edge_features": [],
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            dataset_path = root / "runs.jsonl"
+            graph_dir = root / "graphs"
+            graph_dir.mkdir()
+            model_path = root / "delay-baseline.pkl"
+            dataset_path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            for design_id in ("a", "b"):
+                graph_path = graph_dir / f"{design_id}.json"
+                graph_path.write_text(
+                    json.dumps(graph | {"design_id": design_id}),
+                    encoding="utf-8",
+                )
+
+            training = train_delay_baseline_model(
+                dataset_path,
+                graph_dir=graph_dir,
+                model_output_path=model_path,
+            )
+            prediction = predict_delay_baseline(
+                model_path,
+                target_clock_mhz=150.0,
+                lut_count=10,
+                ff_count=20,
+                graph_path=graph_dir / "a.json",
+            )
+
+        self.assertIn("lut_nodes", training["features"])
+        self.assertEqual(prediction["model_kind"], "delay-aware-random-forest")
+
     def test_evaluate_routing_baseline_predicts_routing_pressure(self) -> None:
         frame = pd.DataFrame(
             [

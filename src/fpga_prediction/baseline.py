@@ -19,6 +19,7 @@ from sklearn.metrics import (
 from sklearn.model_selection import GroupKFold
 
 from .dataset import read_jsonl
+from .graph import summarize_graph
 from .identifiers import sample_id_for_row
 
 FEATURE_COLUMNS = [
@@ -1031,32 +1032,11 @@ def _average_scores(scores: dict[str, list[float]]) -> dict[str, float | None]:
 def _graph_feature_row(graph_path: str | Path) -> dict[str, Any]:
     path = Path(graph_path)
     graph = json.loads(path.read_text(encoding="utf-8"))
-    nodes = graph["nodes"]
-    edges = graph["edges"]
-    node_count = len(nodes)
-    x_coords = [node.get("bel_x", 0) for node in nodes]
-    y_coords = [node.get("bel_y", 0) for node in nodes]
-    edge_distances = [edge.get("manhattan_distance", 0) for edge in edges]
+    summary = summarize_graph(graph)
     return {
         "sample_id": path.stem if "@" in path.stem else None,
         "design_id": graph["design_id"],
-        "node_count": node_count,
-        "edge_count": len(edges),
-        "mean_fanin": (
-            sum(node["fanin"] for node in nodes) / node_count if node_count else 0.0
-        ),
-        "mean_fanout": (
-            sum(node["fanout"] for node in nodes) / node_count if node_count else 0.0
-        ),
-        "lut_nodes": sum(_is_lut_node(node) for node in nodes),
-        "ff_nodes": sum(_is_ff_node(node) for node in nodes),
-        "carry_nodes": sum(_has_carry_node(node) for node in nodes),
-        "mean_edge_distance": (
-            sum(edge_distances) / len(edge_distances) if edge_distances else 0.0
-        ),
-        "max_edge_distance": max(edge_distances) if edge_distances else 0.0,
-        "placement_span_x": max(x_coords) - min(x_coords) if x_coords else 0.0,
-        "placement_span_y": max(y_coords) - min(y_coords) if y_coords else 0.0,
+        **{name: summary[name] for name in GRAPH_FEATURE_COLUMNS},
     }
 
 
@@ -1176,14 +1156,3 @@ def _timing_probability_from_delay(target_clock_mhz: pd.Series, delay_pred: Any)
     # Monotonic score for ROC-AUC: larger margin implies higher pass likelihood.
     return _wns_from_delay(target_clock_mhz, delay_pred)
 
-
-def _is_lut_node(node: dict[str, Any]) -> bool:
-    return node["cell_type"] in {"SB_LUT4", "ICESTORM_LC"}
-
-
-def _is_ff_node(node: dict[str, Any]) -> bool:
-    return node["cell_type"].startswith("SB_DFF") or bool(node.get("is_ff"))
-
-
-def _has_carry_node(node: dict[str, Any]) -> bool:
-    return node["cell_type"] == "SB_CARRY" or bool(node.get("has_carry"))
