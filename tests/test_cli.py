@@ -357,6 +357,35 @@ class CliTests(unittest.TestCase):
             target="routing_overflow",
         )
 
+    def test_backfill_routing_labels_command_dispatches(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "backfill-routing-labels",
+                "--dataset",
+                "runs.jsonl",
+                "--sweep-roots",
+                "sweep_a",
+                "sweep_b",
+                "--output",
+                "enriched.jsonl",
+                "--log-name",
+                "router.log",
+            ],
+        ), patch(
+            "fpga_prediction.cli.backfill_routing_labels",
+            return_value={},
+        ) as backfill:
+            main()
+
+        backfill.assert_called_once_with(
+            Path("runs.jsonl"),
+            [Path("sweep_a"), Path("sweep_b")],
+            Path("enriched.jsonl"),
+            log_name="router.log",
+        )
+
     def test_evaluate_gnn_ablation_command_dispatches(self) -> None:
         with patch(
             "sys.argv",

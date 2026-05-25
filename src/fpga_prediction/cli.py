@@ -53,6 +53,7 @@ from fpga_prediction.runner import (
     run_openflow_sweep,
     run_vivado_corpus,
 )
+from fpga_prediction.routing import backfill_routing_labels
 from fpga_prediction.samples import write_graph_sample_manifest
 
 
@@ -215,6 +216,20 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["congestion_score", "routing_overflow", "wire_utilization"],
         default="congestion_score",
     )
+
+    routing_backfill_parser = subparsers.add_parser(
+        "backfill-routing-labels",
+        help="Enrich an existing run dataset with routing labels parsed from nextpnr logs.",
+    )
+    routing_backfill_parser.add_argument("--dataset", required=True, type=Path)
+    routing_backfill_parser.add_argument(
+        "--sweep-roots",
+        nargs="+",
+        required=True,
+        type=Path,
+    )
+    routing_backfill_parser.add_argument("--output", required=True, type=Path)
+    routing_backfill_parser.add_argument("--log-name", default="nextpnr.log")
 
     cross_family_parser = subparsers.add_parser(
         "evaluate-cross-family",
@@ -667,6 +682,19 @@ def main() -> None:
                     args.samples,
                     graph_dir=args.graphs_dir,
                     target=args.target,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "backfill-routing-labels":
+        print(
+            json.dumps(
+                backfill_routing_labels(
+                    args.dataset,
+                    args.sweep_roots,
+                    args.output,
+                    log_name=args.log_name,
                 ),
                 indent=2,
                 sort_keys=True,
