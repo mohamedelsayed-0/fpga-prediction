@@ -627,6 +627,8 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(set(variant["runs"]), {"0", "1"})
         self.assertEqual(variant["summary"]["splits"]["test"]["rows"], 1)
         self.assertIn("mean", variant["summary"]["splits"]["test"]["mae"])
+        self.assertIn("mean", variant["summary"]["splits"]["test"]["rmse"])
+        self.assertIn("mean", variant["summary"]["splits"]["test"]["r2"])
 
     def test_train_and_evaluate_gnn_multiseed_ablation_rejects_empty_seeds(self) -> None:
         with self.assertRaisesRegex(ValueError, "Need at least one seed"):

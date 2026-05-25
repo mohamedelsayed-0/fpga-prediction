@@ -1142,6 +1142,16 @@ def _summarize_seeded_gnn_runs(runs: Any) -> dict[str, Any]:
                     for run in run_list
                     if split in run["splits"]
                 ),
+                "rmse": _metric_mean_std(
+                    run["splits"][split].get("rmse")
+                    for run in run_list
+                    if split in run["splits"]
+                ),
+                "r2": _metric_mean_std(
+                    run["splits"][split].get("r2")
+                    for run in run_list
+                    if split in run["splits"]
+                ),
                 "accuracy": _metric_mean_std(
                     run["splits"][split]["accuracy"]
                     for run in run_list
