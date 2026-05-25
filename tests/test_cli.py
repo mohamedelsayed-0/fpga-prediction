@@ -386,6 +386,29 @@ class CliTests(unittest.TestCase):
             log_name="router.log",
         )
 
+    def test_audit_samples_command_accepts_required_labels(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "audit-samples",
+                "--samples",
+                "samples.jsonl",
+                "--required-labels",
+                "congestion_score",
+                "wire_utilization",
+            ],
+        ), patch(
+            "fpga_prediction.cli.audit_graph_samples",
+            return_value={},
+        ) as audit:
+            main()
+
+        audit.assert_called_once_with(
+            Path("samples.jsonl"),
+            required_labels=["congestion_score", "wire_utilization"],
+        )
+
     def test_evaluate_gnn_ablation_command_dispatches(self) -> None:
         with patch(
             "sys.argv",

@@ -365,6 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Summarize split safety and critical-path mapping for graph samples.",
     )
     sample_audit_parser.add_argument("--samples", required=True, type=Path)
+    sample_audit_parser.add_argument("--required-labels", nargs="+")
 
     feature_audit_parser = subparsers.add_parser(
         "audit-sample-features",
@@ -811,7 +812,10 @@ def main() -> None:
     elif args.command == "audit-samples":
         print(
             json.dumps(
-                audit_graph_samples(args.samples),
+                audit_graph_samples(
+                    args.samples,
+                    required_labels=args.required_labels,
+                ),
                 indent=2,
                 sort_keys=True,
             )

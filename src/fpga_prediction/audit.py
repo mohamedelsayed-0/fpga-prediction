@@ -104,7 +104,11 @@ def audit_dataset(
     }
 
 
-def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
+def audit_graph_samples(
+    sample_manifest_path: str | Path,
+    *,
+    required_labels: list[str] | None = None,
+) -> dict[str, Any]:
     rows = read_jsonl(sample_manifest_path)
     split_rows = Counter(row["split"] for row in rows)
     splits_by_design: dict[str, set[str]] = defaultdict(set)
@@ -142,6 +146,10 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
     split_strategy = _single_or_mixed(row.get("split_strategy", "legacy") for row in rows)
     graph_stage = _single_or_mixed(row.get("graph_stage", "legacy") for row in rows)
     graph_paths = Counter(row["graph_path"] for row in rows)
+    missing_required_label_rows = {
+        label: sum(row["labels"].get(label) is None for row in rows)
+        for label in required_labels or []
+    }
     issues = []
     if split_strategy in {"grouped-design", "design-frequency-holdout"} and leaking_designs:
         issues.append("design_split_leakage")
@@ -149,6 +157,9 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
         issues.append("frequency_split_leakage")
     if split_strategy == "family-holdout" and leaking_families:
         issues.append("family_split_leakage")
+    for label, missing_rows in missing_required_label_rows.items():
+        if missing_rows:
+            issues.append(f"missing_required_label:{label}")
 
     return {
         "rows": len(rows),
@@ -172,6 +183,7 @@ def audit_graph_samples(sample_manifest_path: str | Path) -> dict[str, Any]:
             "mapping_ratio": mapping_ratio,
         },
         "routing_label_rows": routing_label_rows,
+        "missing_required_label_rows": missing_required_label_rows,
         "issues": issues,
         "ready_for_training": not issues,
     }

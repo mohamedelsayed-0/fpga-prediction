@@ -91,6 +91,54 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(audit["routing_label_rows"]["congestion_score"], 1)
         self.assertEqual(audit["routing_label_rows"]["routing_overflow"], 2)
 
+    def test_audit_graph_samples_can_require_specific_labels(self) -> None:
+        rows = [
+            {
+                "design_id": "a",
+                "family": "demo",
+                "split": "train",
+                "target_clock_mhz": 100.0,
+                "graph_path": "a.json",
+                "split_strategy": "grouped-design",
+                "labels": {
+                    "critical_path_cells": [],
+                    "critical_path_unmapped_cells": [],
+                    "congestion_score": 0.1,
+                },
+            },
+            {
+                "design_id": "b",
+                "family": "demo",
+                "split": "test",
+                "target_clock_mhz": 100.0,
+                "graph_path": "b.json",
+                "split_strategy": "grouped-design",
+                "labels": {
+                    "critical_path_cells": [],
+                    "critical_path_unmapped_cells": [],
+                    "congestion_score": None,
+                },
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "samples.jsonl"
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n",
+                encoding="utf-8",
+            )
+            audit = audit_graph_samples(
+                path,
+                required_labels=["congestion_score"],
+            )
+
+        self.assertFalse(audit["ready_for_training"])
+        self.assertEqual(
+            audit["missing_required_label_rows"],
+            {"congestion_score": 1},
+        )
+        self.assertIn("missing_required_label:congestion_score", audit["issues"])
+
     def test_audit_graph_samples_allows_frequency_holdout_design_overlap(self) -> None:
         rows = [
             {
