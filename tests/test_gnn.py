@@ -124,6 +124,8 @@ class GnnTests(unittest.TestCase):
         self.assertEqual(len(loaded[0].graph_summary_features), 11)
         self.assertEqual(metrics["rows"], 4)
         self.assertEqual(metrics["splits"]["train"]["rows"], 2)
+        self.assertIn("rmse", metrics["splits"]["train"])
+        self.assertIn("r2", metrics["splits"]["train"])
         self.assertEqual(metrics["splits"]["val"]["rows"], 1)
         self.assertEqual(metrics["splits"]["test"]["rows"], 1)
 
@@ -257,6 +259,8 @@ class GnnTests(unittest.TestCase):
 
         self.assertEqual(metrics["regression_target"], "congestion_score")
         self.assertIn("mae", metrics["splits"]["test"])
+        self.assertIn("rmse", metrics["splits"]["test"])
+        self.assertIn("r2", metrics["splits"]["test"])
         self.assertEqual(predictions["model"]["regression_target"], "congestion_score")
         self.assertIn("predicted_congestion_score", predictions["predictions"][0])
         self.assertEqual(

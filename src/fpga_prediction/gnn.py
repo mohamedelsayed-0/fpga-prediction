@@ -592,10 +592,11 @@ def _evaluate_split(
     regression_target: str = "wns",
 ) -> dict[str, Any]:
     if not samples:
-        return {"rows": 0, "mae": None, "accuracy": None}
+        return {"rows": 0, "mae": None, "rmse": None, "r2": None, "accuracy": None}
 
     model.eval()
-    absolute_errors = []
+    predictions = []
+    actuals = []
     correct = []
     true_positives = 0
     false_positives = 0
@@ -608,12 +609,10 @@ def _evaluate_split(
                 stats=stats,
                 regression_target=regression_target,
             )
-            absolute_errors.append(
-                abs(
-                    prediction["predicted_regression_value"]
-                    - float(_sample_regression_target(sample, regression_target))
-                )
-            )
+            actual = float(_sample_regression_target(sample, regression_target))
+            predicted = prediction["predicted_regression_value"]
+            actuals.append(actual)
+            predictions.append(predicted)
             timing_pred = float(prediction["predicted_timing_met"])
             correct.append(timing_pred == float(sample.timing_met))
             path_pred = prediction["critical_path_probabilities"] >= 0.5
@@ -624,7 +623,18 @@ def _evaluate_split(
 
     return {
         "rows": len(samples),
-        "mae": mean(absolute_errors),
+        "mae": mean(
+            abs(predicted - actual)
+            for predicted, actual in zip(predictions, actuals)
+        ),
+        "rmse": (
+            mean(
+                (predicted - actual) ** 2
+                for predicted, actual in zip(predictions, actuals)
+            )
+            ** 0.5
+        ),
+        "r2": _r2_score(actuals, predictions),
         "accuracy": mean(correct),
         "critical_path_f1": _f1_score(true_positives, false_positives, false_negatives),
     }
@@ -824,6 +834,20 @@ def _f1_score(true_positives: int, false_positives: int, false_negatives: int) -
     if denominator == 0:
         return None
     return (2 * true_positives) / denominator
+
+
+def _r2_score(actuals: list[float], predictions: list[float]) -> float | None:
+    if len(actuals) < 2:
+        return None
+    actual_mean = mean(actuals)
+    total_sum_squares = sum((actual - actual_mean) ** 2 for actual in actuals)
+    if total_sum_squares == 0:
+        return None
+    residual_sum_squares = sum(
+        (actual - predicted) ** 2
+        for actual, predicted in zip(actuals, predictions)
+    )
+    return 1.0 - (residual_sum_squares / total_sum_squares)
 
 
 def _normalize_global_features(features: Tensor, stats: TrainingStats) -> Tensor:
