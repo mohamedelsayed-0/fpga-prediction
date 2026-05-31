@@ -11,11 +11,7 @@ from fpga_prediction.models import RoutingMetrics, TimingMetrics, UtilizationMet
 def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, dict[str, Any]]:
     report = json.loads(text)
     fmax_entries = report.get("fmax", {})
-    limiting_clock = min(
-        fmax_entries.values(),
-        key=lambda clock: float(clock["achieved"]),
-        default=None,
-    )
+    limiting_clock_name, limiting_clock = _limiting_fmax_clock(fmax_entries)
 
     fmax_mhz = None
     target_clock_mhz = None
@@ -35,6 +31,7 @@ def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, 
 
     metadata = {
         "nextpnr_fmax": fmax_entries,
+        "nextpnr_limiting_clock": limiting_clock_name,
         "nextpnr_utilization": utilization,
         "critical_path": _extract_clock_critical_path(report),
     }
@@ -114,6 +111,23 @@ def _used(utilization: dict[str, Any], resource: str) -> int | None:
     if resource not in utilization:
         return None
     return int(utilization[resource]["used"])
+
+
+def _limiting_fmax_clock(
+    fmax_entries: dict[str, Any],
+) -> tuple[str | None, dict[str, Any] | None]:
+    if not fmax_entries:
+        return None, None
+    return min(
+        fmax_entries.items(),
+        key=lambda item: _fmax_slack_ns(item[1]),
+    )
+
+
+def _fmax_slack_ns(clock: dict[str, Any]) -> float:
+    achieved_mhz = float(clock["achieved"])
+    constraint_mhz = float(clock["constraint"])
+    return (1000.0 / constraint_mhz) - (1000.0 / achieved_mhz)
 
 
 def _used_float(utilization: dict[str, Any], resource: str) -> float | None:
