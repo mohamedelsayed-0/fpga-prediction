@@ -54,6 +54,7 @@ from fpga_prediction.runner import (
     run_openflow_sweep,
     run_vivado_corpus,
 )
+from fpga_prediction.reporting import summarize_prediction_payload
 from fpga_prediction.routing import backfill_routing_labels
 from fpga_prediction.samples import write_graph_sample_manifest
 
@@ -423,6 +424,13 @@ def build_parser() -> argparse.ArgumentParser:
     predict_graph_parser.add_argument("--dsp-count", type=float, default=0.0)
     predict_graph_parser.add_argument("--sample-id")
     predict_graph_parser.add_argument("--design-id")
+
+    prediction_summary_parser = subparsers.add_parser(
+        "summarize-predictions",
+        help="Summarize model prediction JSON into ranked timing and congestion risks.",
+    )
+    prediction_summary_parser.add_argument("--predictions", required=True, type=Path)
+    prediction_summary_parser.add_argument("--top-n", type=int, default=10)
 
     gnn_ablation_parser = subparsers.add_parser(
         "evaluate-gnn-ablation",
@@ -880,6 +888,17 @@ def main() -> None:
                     dsp_count=args.dsp_count,
                     sample_id=args.sample_id,
                     design_id=args.design_id,
+                ),
+                indent=2,
+                sort_keys=True,
+            )
+        )
+    elif args.command == "summarize-predictions":
+        print(
+            json.dumps(
+                summarize_prediction_payload(
+                    json.loads(args.predictions.read_text(encoding="utf-8")),
+                    top_n=args.top_n,
                 ),
                 indent=2,
                 sort_keys=True,

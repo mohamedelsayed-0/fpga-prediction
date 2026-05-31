@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -567,6 +568,29 @@ class CliTests(unittest.TestCase):
             sample_id="demo-sample",
             design_id=None,
         )
+
+    def test_summarize_predictions_command_dispatches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            predictions_path = Path(tmpdir) / "predictions.json"
+            predictions_path.write_text(json.dumps({"predictions": []}), encoding="utf-8")
+
+            with patch(
+                "sys.argv",
+                [
+                    "fpga-prediction",
+                    "summarize-predictions",
+                    "--predictions",
+                    str(predictions_path),
+                    "--top-n",
+                    "3",
+                ],
+            ), patch(
+                "fpga_prediction.cli.summarize_prediction_payload",
+                return_value={"rows": 0},
+            ) as summarize:
+                main()
+
+        summarize.assert_called_once_with({"predictions": []}, top_n=3)
 
     def test_evaluate_gnn_multiseed_ablation_command_dispatches(self) -> None:
         with patch(
