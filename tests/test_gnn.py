@@ -256,6 +256,14 @@ class GnnTests(unittest.TestCase):
                 model_output_path=model_path,
             )
             predictions = predict_gnn(model_path, manifest_path)
+            graph_prediction = predict_gnn_graph(
+                model_path,
+                graph_dir / "c.json",
+                target_clock_mhz=200.0,
+                lut_count=1,
+                ff_count=2,
+                sample_id="c-routing",
+            )
 
         self.assertEqual(metrics["regression_target"], "congestion_score")
         self.assertIn("mae", metrics["splits"]["test"])
@@ -272,6 +280,14 @@ class GnnTests(unittest.TestCase):
             0.1,
         )
         self.assertIn("congestion_score", predictions["predictions"][0]["actual"])
+        self.assertEqual(graph_prediction["model"]["regression_target"], "congestion_score")
+        self.assertEqual(graph_prediction["prediction"]["sample_id"], "c-routing")
+        self.assertIn(
+            "predicted_congestion_score",
+            graph_prediction["prediction"],
+        )
+        self.assertNotIn("predicted_wns_ns", graph_prediction["prediction"])
+        self.assertNotIn("actual", graph_prediction["prediction"])
 
     def test_predict_gnn_graph_rejects_incompatible_feature_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
