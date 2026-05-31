@@ -54,7 +54,10 @@ from fpga_prediction.runner import (
     run_openflow_sweep,
     run_vivado_corpus,
 )
-from fpga_prediction.reporting import summarize_prediction_payload
+from fpga_prediction.reporting import (
+    render_prediction_report_html,
+    summarize_prediction_payload,
+)
 from fpga_prediction.routing import backfill_routing_labels
 from fpga_prediction.samples import write_graph_sample_manifest
 
@@ -431,6 +434,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     prediction_summary_parser.add_argument("--predictions", required=True, type=Path)
     prediction_summary_parser.add_argument("--top-n", type=int, default=10)
+
+    prediction_report_parser = subparsers.add_parser(
+        "render-prediction-report",
+        help="Render model prediction JSON into a self-contained HTML risk report.",
+    )
+    prediction_report_parser.add_argument("--predictions", required=True, type=Path)
+    prediction_report_parser.add_argument("--output", required=True, type=Path)
+    prediction_report_parser.add_argument("--top-n", type=int, default=10)
 
     gnn_ablation_parser = subparsers.add_parser(
         "evaluate-gnn-ablation",
@@ -904,6 +915,13 @@ def main() -> None:
                 sort_keys=True,
             )
         )
+    elif args.command == "render-prediction-report":
+        summary = summarize_prediction_payload(
+            json.loads(args.predictions.read_text(encoding="utf-8")),
+            top_n=args.top_n,
+        )
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(render_prediction_report_html(summary), encoding="utf-8")
     elif args.command == "evaluate-gnn-ablation":
         print(
             json.dumps(

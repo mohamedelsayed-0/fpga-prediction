@@ -1,6 +1,9 @@
 import unittest
 
-from fpga_prediction.reporting import summarize_prediction_payload
+from fpga_prediction.reporting import (
+    render_prediction_report_html,
+    summarize_prediction_payload,
+)
 
 
 class ReportingTests(unittest.TestCase):
@@ -78,6 +81,31 @@ class ReportingTests(unittest.TestCase):
     def test_summarize_prediction_payload_rejects_empty_top_n(self) -> None:
         with self.assertRaisesRegex(ValueError, "top_n"):
             summarize_prediction_payload([], top_n=0)
+
+    def test_render_prediction_report_html_escapes_prediction_values(self) -> None:
+        html = render_prediction_report_html(
+            {
+                "rows": 1,
+                "model": {"regression_target": "wns"},
+                "regression_target": "wns",
+                "timing": {"predicted_fail_rows": 1, "mean_timing_probability": 0.25},
+                "regression": {"mae": 0.5},
+                "top_timing_risks": [
+                    {
+                        "sample_id": "bad<script>",
+                        "design_id": "demo",
+                        "timing_probability": 0.25,
+                    }
+                ],
+                "top_congestion_risks": [],
+                "top_critical_path_cells": [{"cell": "u0", "count": 2}],
+            }
+        )
+
+        self.assertIn("FPGA Prediction Risk Report", html)
+        self.assertIn("bad&lt;script&gt;", html)
+        self.assertNotIn("bad<script>", html)
+        self.assertIn("Recurring Critical Path Cells", html)
 
 
 if __name__ == "__main__":

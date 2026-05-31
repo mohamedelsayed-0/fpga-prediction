@@ -592,6 +592,45 @@ class CliTests(unittest.TestCase):
 
         summarize.assert_called_once_with({"predictions": []}, top_n=3)
 
+    def test_render_prediction_report_command_writes_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            predictions_path = root / "predictions.json"
+            output_path = root / "reports" / "risk.html"
+            predictions_path.write_text(
+                json.dumps(
+                    {
+                        "model": {"regression_target": "wns"},
+                        "prediction": {
+                            "sample_id": "one",
+                            "predicted_wns_ns": -0.1,
+                            "predicted_timing_met": False,
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with patch(
+                "sys.argv",
+                [
+                    "fpga-prediction",
+                    "render-prediction-report",
+                    "--predictions",
+                    str(predictions_path),
+                    "--output",
+                    str(output_path),
+                    "--top-n",
+                    "1",
+                ],
+            ):
+                main()
+
+            html = output_path.read_text(encoding="utf-8")
+
+        self.assertIn("FPGA Prediction Risk Report", html)
+        self.assertIn("one", html)
+
     def test_evaluate_gnn_multiseed_ablation_command_dispatches(self) -> None:
         with patch(
             "sys.argv",
