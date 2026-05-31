@@ -75,6 +75,34 @@ class NextpnrParserTests(unittest.TestCase):
         self.assertEqual(timing.wns_ns, 1.0)
         self.assertEqual(metadata["nextpnr_limiting_clock"], "fast_clk")
 
+    def test_parse_nextpnr_report_uses_limiting_clock_critical_path(self) -> None:
+        report = json.dumps(
+            {
+                "fmax": {
+                    "fast_clk": {"achieved": 250.0, "constraint": 200.0},
+                    "slow_clk": {"achieved": 125.0, "constraint": 100.0},
+                },
+                "utilization": {},
+                "critical_paths": [
+                    {
+                        "from": "posedge slow_clk",
+                        "to": "posedge slow_clk",
+                        "path": [{"type": "logic", "delay": 1.0, "from": {"cell": "s"}}],
+                    },
+                    {
+                        "from": "posedge fast_clk",
+                        "to": "posedge fast_clk",
+                        "path": [{"type": "logic", "delay": 2.0, "from": {"cell": "f"}}],
+                    },
+                ],
+            }
+        )
+
+        _, _, metadata = parse_nextpnr_report(report)
+
+        self.assertEqual(metadata["critical_path"]["clock"], "posedge fast_clk")
+        self.assertEqual(metadata["critical_path"]["cells"], ["f"])
+
     def test_parse_yosys_netlist_counts_cells(self) -> None:
         netlist = json.dumps(
             {

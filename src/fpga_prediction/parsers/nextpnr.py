@@ -33,7 +33,7 @@ def parse_nextpnr_report(text: str) -> tuple[TimingMetrics, UtilizationMetrics, 
         "nextpnr_fmax": fmax_entries,
         "nextpnr_limiting_clock": limiting_clock_name,
         "nextpnr_utilization": utilization,
-        "critical_path": _extract_clock_critical_path(report),
+        "critical_path": _extract_clock_critical_path(report, limiting_clock_name),
     }
     return (
         TimingMetrics(
@@ -143,30 +143,54 @@ def _last_int_match(pattern: str, text: str) -> int | None:
     return int(matches[-1].group("value"))
 
 
-def _extract_clock_critical_path(report: dict[str, Any]) -> dict[str, Any] | None:
-    for path in report.get("critical_paths", []):
-        if path.get("from") != path.get("to"):
-            continue
+def _extract_clock_critical_path(
+    report: dict[str, Any],
+    clock_name: str | None,
+) -> dict[str, Any] | None:
+    same_clock_paths = [
+        path
+        for path in report.get("critical_paths", [])
+        if path.get("from") == path.get("to")
+    ]
+    if not same_clock_paths:
+        return None
 
-        cells: list[str] = []
-        logic_delay_ns = 0.0
-        routing_delay_ns = 0.0
-        for step in path.get("path", []):
-            if step.get("type") == "routing":
-                routing_delay_ns += float(step.get("delay", 0.0))
-            else:
-                logic_delay_ns += float(step.get("delay", 0.0))
+    matching_paths = [
+        path
+        for path in same_clock_paths
+        if _path_matches_clock(path, clock_name)
+    ]
+    path = (matching_paths or same_clock_paths)[0]
 
-            for endpoint in ("from", "to"):
-                cell = step.get(endpoint, {}).get("cell")
-                if cell and cell not in cells:
-                    cells.append(cell)
+    return _critical_path_payload(path)
 
-        return {
-            "clock": path.get("from"),
-            "cells": cells,
-            "logic_delay_ns": logic_delay_ns,
-            "routing_delay_ns": routing_delay_ns,
-            "total_delay_ns": logic_delay_ns + routing_delay_ns,
-        }
-    return None
+
+def _path_matches_clock(path: dict[str, Any], clock_name: str | None) -> bool:
+    if clock_name is None:
+        return True
+    path_clock = path.get("from")
+    return path_clock in {clock_name, f"posedge {clock_name}", f"negedge {clock_name}"}
+
+
+def _critical_path_payload(path: dict[str, Any]) -> dict[str, Any]:
+    cells: list[str] = []
+    logic_delay_ns = 0.0
+    routing_delay_ns = 0.0
+    for step in path.get("path", []):
+        if step.get("type") == "routing":
+            routing_delay_ns += float(step.get("delay", 0.0))
+        else:
+            logic_delay_ns += float(step.get("delay", 0.0))
+
+        for endpoint in ("from", "to"):
+            cell = step.get(endpoint, {}).get("cell")
+            if cell and cell not in cells:
+                cells.append(cell)
+
+    return {
+        "clock": path.get("from"),
+        "cells": cells,
+        "logic_delay_ns": logic_delay_ns,
+        "routing_delay_ns": routing_delay_ns,
+        "total_delay_ns": logic_delay_ns + routing_delay_ns,
+    }
