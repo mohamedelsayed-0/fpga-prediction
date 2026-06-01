@@ -104,6 +104,51 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(row["metadata"]["design"]["family"], "pipeline_chain")
         self.assertEqual(row["metadata"]["route_seed"], 9)
 
+    def test_run_openflow_corpus_can_pack_bitstream(self) -> None:
+        spec = DesignSpec(
+            design_id="pipe_w8_s4",
+            family=DesignFamily.PIPELINE_CHAIN,
+            width=8,
+            stages=4,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            write_corpus(root / "corpus", [spec], target_clock_mhz=200.0)
+            seen_commands = []
+
+            def fake_runner(command, *, cwd, check, **kwargs):
+                seen_commands.append(command[0])
+                design_dir = Path(cwd)
+                if command[0] == "yosys":
+                    (design_dir / "design.json").write_text(
+                        '{"modules":{"pipe_w8_s4":{"cells":{}}}}',
+                        encoding="utf-8",
+                    )
+                elif command[0] == "nextpnr-ice40":
+                    self.assertIn("--pcf", command)
+                    self.assertIn("board.pcf", command)
+                    (design_dir / "nextpnr_report.json").write_text(
+                        '{"fmax":{"clk":{"achieved":250.0,"constraint":200.0}},"utilization":{}}',
+                        encoding="utf-8",
+                    )
+                elif command[0] == "icepack":
+                    self.assertEqual(command, ["icepack", "design.asc", "design.bin"])
+                    (design_dir / "design.bin").write_text("bitstream", encoding="utf-8")
+                return None
+
+            run_openflow_corpus(
+                root / "corpus",
+                output_path=root / "runs.jsonl",
+                pcf_path="board.pcf",
+                pack_bitstream=True,
+                runner=fake_runner,
+            )
+            row = json.loads((root / "runs.jsonl").read_text(encoding="utf-8").strip())
+
+        self.assertEqual(seen_commands, ["yosys", "nextpnr-ice40", "icepack"])
+        self.assertEqual(row["metadata"]["bitstream_path"], "design.bin")
+
     def test_run_openflow_corpus_rejects_manifest_rows_without_target_clock(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

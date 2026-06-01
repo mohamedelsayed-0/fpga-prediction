@@ -9,6 +9,8 @@ from typing import Any
 from fpga_prediction.corpus import default_design_specs, write_corpus
 from fpga_prediction.dataset import append_jsonl
 from fpga_prediction.flows import (
+    icepack_command,
+    iceprog_command,
     nextpnr_ice40_command,
     vivado_batch_command,
     yosys_ice40_command,
@@ -65,6 +67,9 @@ def run_openflow_corpus(
     device: str = "hx8k",
     package: str = "ct256",
     route_seed: int | None = None,
+    pcf_path: str | Path | None = None,
+    pack_bitstream: bool = False,
+    program_device: bool = False,
     continue_on_error: bool = False,
     failure_output_path: str | Path | None = None,
     skip_run_keys: set[tuple[str, float, int | None]] | None = None,
@@ -123,6 +128,7 @@ def run_openflow_corpus(
                     device=device,
                     package=package,
                     seed=route_seed,
+                    pcf_path=pcf_path,
                 ),
                 cwd=design_dir,
                 check=True,
@@ -137,6 +143,40 @@ def run_openflow_corpus(
             )
             continue
 
+        if pack_bitstream or program_device:
+            try:
+                runner(
+                    icepack_command(),
+                    cwd=design_dir,
+                    check=True,
+                )
+            except subprocess.CalledProcessError as exc:
+                _handle_openflow_failure(
+                    exc,
+                    entry=entry | {"route_seed": route_seed},
+                    stage="icepack",
+                    failure_output_path=failure_output_path,
+                    continue_on_error=continue_on_error,
+                )
+                continue
+
+        if program_device:
+            try:
+                runner(
+                    iceprog_command(),
+                    cwd=design_dir,
+                    check=True,
+                )
+            except subprocess.CalledProcessError as exc:
+                _handle_openflow_failure(
+                    exc,
+                    entry=entry | {"route_seed": route_seed},
+                    stage="iceprog",
+                    failure_output_path=failure_output_path,
+                    continue_on_error=continue_on_error,
+                )
+                continue
+
         record = build_nextpnr_run_record(
             design_id=entry["design_id"],
             device=f"ice40-{device}-{package}",
@@ -149,6 +189,10 @@ def run_openflow_corpus(
             design_metadata=_design_metadata_from_entry(entry),
             route_seed=route_seed,
         )
+        if pack_bitstream or program_device:
+            record.metadata["bitstream_path"] = "design.bin"
+        if program_device:
+            record.metadata["programmed"] = True
         append_jsonl(output_path, record)
         records.append(record)
         if skip_run_keys is not None:
@@ -166,6 +210,9 @@ def run_openflow_sweep(
     device: str = "hx8k",
     package: str = "ct256",
     route_seeds: list[int] | None = None,
+    pcf_path: str | Path | None = None,
+    pack_bitstream: bool = False,
+    program_device: bool = False,
     resume: bool = False,
     continue_on_error: bool = True,
     specs: list[Any] | None = None,
@@ -193,6 +240,9 @@ def run_openflow_sweep(
                     device=device,
                     package=package,
                     route_seed=route_seed,
+                    pcf_path=pcf_path,
+                    pack_bitstream=pack_bitstream,
+                    program_device=program_device,
                     continue_on_error=continue_on_error,
                     failure_output_path=failure_output_path,
                     skip_run_keys=completed_run_keys,

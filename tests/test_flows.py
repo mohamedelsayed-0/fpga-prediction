@@ -5,6 +5,8 @@ from pathlib import Path
 from fpga_prediction.corpus import write_corpus
 from fpga_prediction.designs import DesignFamily, DesignSpec
 from fpga_prediction.flows import (
+    icepack_command,
+    iceprog_command,
     nextpnr_ice40_command,
     render_vivado_tcl,
     vivado_batch_command,
@@ -85,6 +87,23 @@ class FlowTests(unittest.TestCase):
         command = nextpnr_ice40_command(target_clock_mhz=200.0, seed=7)
 
         self.assertEqual(command[-2:], ["--seed", "7"])
+
+    def test_nextpnr_ice40_command_accepts_pcf(self) -> None:
+        command = nextpnr_ice40_command(
+            target_clock_mhz=200.0,
+            pcf_path="board.pcf",
+        )
+
+        self.assertIn("--pcf", command)
+        self.assertIn("board.pcf", command)
+        self.assertNotIn("--pcf-allow-unconstrained", command)
+
+    def test_icepack_and_iceprog_commands(self) -> None:
+        self.assertEqual(
+            icepack_command(),
+            ["icepack", "design.asc", "design.bin"],
+        )
+        self.assertEqual(iceprog_command(), ["iceprog", "design.bin"])
 
 
 if __name__ == "__main__":

@@ -61,6 +61,7 @@ def nextpnr_ice40_command(
     device: str = "hx8k",
     package: str = "ct256",
     seed: int | None = None,
+    pcf_path: str | Path | None = None,
 ) -> list[str]:
     command = [
         "nextpnr-ice40",
@@ -74,14 +75,33 @@ def nextpnr_ice40_command(
         "--freq",
         str(target_clock_mhz),
         "--timing-allow-fail",
-        "--pcf-allow-unconstrained",
+    ]
+    if pcf_path is None:
+        command.append("--pcf-allow-unconstrained")
+    else:
+        command.extend(["--pcf", str(pcf_path)])
+    command.extend(
+        [
         "--report",
         "nextpnr_report.json",
         "--write",
         "routed.json",
         "--log",
         "nextpnr.log",
-    ]
+        ]
+    )
     if seed is not None:
         command.extend(["--seed", str(seed)])
     return command
+
+
+def icepack_command(
+    *,
+    asc_path: str | Path = "design.asc",
+    bitstream_path: str | Path = "design.bin",
+) -> list[str]:
+    return ["icepack", str(asc_path), str(bitstream_path)]
+
+
+def iceprog_command(bitstream_path: str | Path = "design.bin") -> list[str]:
+    return ["iceprog", str(bitstream_path)]

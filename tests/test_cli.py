@@ -90,6 +90,37 @@ class CliTests(unittest.TestCase):
             graph_path = Path(tmpdir) / "graphs" / "demo.json"
             self.assertTrue(graph_path.exists())
 
+    def test_run_openflow_corpus_command_accepts_bitstream_options(self) -> None:
+        with patch(
+            "sys.argv",
+            [
+                "fpga-prediction",
+                "run-openflow-corpus",
+                "--corpus-dir",
+                "corpus",
+                "--output",
+                "runs.jsonl",
+                "--pcf",
+                "board.pcf",
+                "--pack-bitstream",
+                "--program-device",
+            ],
+        ), patch("fpga_prediction.cli.run_openflow_corpus") as run:
+            main()
+
+        run.assert_called_once_with(
+            Path("corpus"),
+            output_path=Path("runs.jsonl"),
+            device="hx8k",
+            package="ct256",
+            route_seed=None,
+            pcf_path=Path("board.pcf"),
+            pack_bitstream=True,
+            program_device=True,
+            continue_on_error=False,
+            failure_output_path=None,
+        )
+
     def test_extract_sample_graphs_command_writes_sample_graph_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
