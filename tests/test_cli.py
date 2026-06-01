@@ -60,6 +60,30 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(len(scripts), 64)
 
+    def test_generate_ice40_demo_command_writes_board_demo(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch(
+                "sys.argv",
+                [
+                    "fpga-prediction",
+                    "generate-ice40-demo",
+                    "--output-dir",
+                    tmpdir,
+                    "--design-id",
+                    "pipe_w8_s4",
+                    "--target-clock-mhz",
+                    "25",
+                ],
+            ):
+                main()
+
+            manifest_path = Path(tmpdir) / "manifest.jsonl"
+            rtl_path = Path(tmpdir) / "top" / "design.v"
+            rtl = rtl_path.read_text(encoding="utf-8")
+
+            self.assertTrue(manifest_path.exists())
+        self.assertIn("module top", rtl)
+
     def test_extract_graphs_command_writes_graph_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             corpus_dir = Path(tmpdir) / "corpus"

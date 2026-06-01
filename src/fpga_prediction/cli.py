@@ -27,6 +27,7 @@ from fpga_prediction.baseline import (
     train_routing_baseline_model,
     train_timing_baseline_model,
 )
+from fpga_prediction.board import write_ice40_led_demo
 from fpga_prediction.corpus import (
     DEFAULT_SWEEP_FREQUENCIES_MHZ,
     default_design_specs,
@@ -84,6 +85,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     corpus_parser.add_argument("--output-dir", required=True, type=Path)
     corpus_parser.add_argument("--target-clock-mhz", required=True, type=float)
+
+    board_demo_parser = subparsers.add_parser(
+        "generate-ice40-demo",
+        help="Write a board-friendly iCE40 LED demo wrapping one benchmark design.",
+    )
+    board_demo_parser.add_argument("--output-dir", required=True, type=Path)
+    board_demo_parser.add_argument("--design-id", default="pipe_w8_s4")
+    board_demo_parser.add_argument("--target-clock-mhz", required=True, type=float)
+    board_demo_parser.add_argument("--top-module", default="top")
+    board_demo_parser.add_argument("--led-width", type=int, default=8)
 
     vivado_parser = subparsers.add_parser(
         "prepare-vivado-jobs",
@@ -560,6 +571,14 @@ def main() -> None:
             default_design_specs(),
             target_clock_mhz=args.target_clock_mhz,
         )
+    elif args.command == "generate-ice40-demo":
+        write_ice40_led_demo(
+            args.output_dir,
+            _default_design_spec(args.design_id),
+            target_clock_mhz=args.target_clock_mhz,
+            top_module=args.top_module,
+            led_width=args.led_width,
+        )
     elif args.command == "prepare-vivado-jobs":
         write_vivado_jobs(args.corpus_dir, part=args.part)
     elif args.command == "run-vivado-corpus":
@@ -995,6 +1014,14 @@ def main() -> None:
         )
     else:
         raise AssertionError(f"Unhandled command: {args.command}")
+
+
+def _default_design_spec(design_id: str):
+    for spec in default_design_specs():
+        if spec.design_id == design_id:
+            return spec
+    supported = ", ".join(spec.design_id for spec in default_design_specs())
+    raise SystemExit(f"Unknown design-id '{design_id}'. Expected one of: {supported}")
 
 
 if __name__ == "__main__":
