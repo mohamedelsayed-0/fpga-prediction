@@ -148,6 +148,18 @@ class RunnerTests(unittest.TestCase):
 
         self.assertEqual(seen_commands, ["yosys", "nextpnr-ice40", "icepack"])
         self.assertEqual(row["metadata"]["bitstream_path"], "design.bin")
+        self.assertEqual(row["metadata"]["pcf_path"], "board.pcf")
+
+    def test_run_openflow_corpus_rejects_programming_without_pcf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+
+            with self.assertRaisesRegex(ValueError, "requires a board-specific PCF"):
+                run_openflow_corpus(
+                    root / "corpus",
+                    output_path=root / "runs.jsonl",
+                    program_device=True,
+                )
 
     def test_run_openflow_corpus_rejects_manifest_rows_without_target_clock(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

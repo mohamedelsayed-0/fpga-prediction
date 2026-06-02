@@ -75,6 +75,9 @@ def run_openflow_corpus(
     skip_run_keys: set[tuple[str, float, int | None]] | None = None,
     runner: RunCommand = subprocess.run,
 ) -> list[FpgaRunRecord]:
+    if program_device and pcf_path is None:
+        raise ValueError("Programming an FPGA requires a board-specific PCF file.")
+
     root = Path(corpus_dir)
     records: list[FpgaRunRecord] = []
 
@@ -191,6 +194,8 @@ def run_openflow_corpus(
         )
         if pack_bitstream or program_device:
             record.metadata["bitstream_path"] = "design.bin"
+        if pcf_path is not None:
+            record.metadata["pcf_path"] = str(pcf_path)
         if program_device:
             record.metadata["programmed"] = True
         append_jsonl(output_path, record)
